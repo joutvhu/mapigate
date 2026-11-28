@@ -1,6 +1,6 @@
 import type { RawQuotaBucket } from "../../../core/usage/types.js";
 
-export const ANTIGRAVITY_IDE_VERSION = "2.35.2";
+export const ANTIGRAVITY_IDE_VERSION = "2.36.0";
 
 /**
  * Google Piper Changelist (CL) embedded in the Google Antigravity Go backend binary:
