@@ -112,9 +112,27 @@ export function initWinTray(options: WinTrayOptions): TrayController | null {
     }
   });
 
-  psProcess.on("error", () => {});
+  psProcess.on("error", (err) => {
+    console.warn(`[Tray] Failed to spawn Windows tray helper: ${err.message}`);
+  });
+  psProcess.on("exit", (code) => {
+    if (code && code !== 0) {
+      console.warn(`[Tray] Windows tray helper exited with code ${code}`);
+    }
+    try {
+      rl.close();
+    } catch {
+      // ignore
+    }
+    psProcess = null;
+  });
   if (psProcess.stderr) {
-    psProcess.stderr.on("data", () => {});
+    psProcess.stderr.on("data", (chunk) => {
+      const msg = chunk.toString().trim();
+      if (msg) {
+        console.warn(`[Tray] ${msg}`);
+      }
+    });
   }
 
   // Send initial menu items

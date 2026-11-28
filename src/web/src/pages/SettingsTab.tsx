@@ -29,6 +29,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ onRestartClick, onUpgr
     targetPath: string | null;
   } | null>(null);
   const [isUpdatingAutostart, setIsUpdatingAutostart] = useState(false);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
   const [logRetentionDays, setLogRetentionDays] = useState<number>(10);
   const [isSavingRetention, setIsSavingRetention] = useState<boolean>(false);
   const [retentionSaved, setRetentionSaved] = useState<boolean>(false);
@@ -63,18 +64,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ onRestartClick, onUpgr
     if (!autostartInfo || isUpdatingAutostart) return;
     const targetState = !autostartInfo.enabled;
     setIsUpdatingAutostart(true);
+    setAutostartError(null);
     try {
       const res = await fetch("/api/settings/autostart", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: targetState }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setAutostartInfo((prev) => (prev ? { ...prev, enabled: data.enabled } : data));
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success !== false) {
+        setAutostartInfo((prev) => (prev ? { ...prev, enabled: data.enabled, targetPath: data.targetPath ?? prev.targetPath } : data));
+      } else {
+        setAutostartError(data.error || "Failed to update system startup setting.");
       }
     } catch {
-      // ignore
+      setAutostartError("Network error while updating system startup setting.");
     } finally {
       setIsUpdatingAutostart(false);
     }
@@ -272,6 +276,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ onRestartClick, onUpgr
                 Startup Target ({autostartInfo.platform}):
               </span>
               <code className="text-blue-400 truncate select-all">{autostartInfo.targetPath}</code>
+            </div>
+          )}
+          {autostartError && (
+            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+              {autostartError}
             </div>
           )}
         </div>

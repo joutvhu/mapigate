@@ -379,8 +379,20 @@ settingsRouter.post("/autostart", (req, res) => {
     const enabled = Boolean(req.body?.enabled);
     const success = enabled ? enableAutoStart() : disableAutoStart();
     const info = getAutoStartInfo();
+    if (!success) {
+      res.status(400).json({
+        success: false,
+        enabled: info.enabled,
+        platform: info.platform,
+        targetPath: info.targetPath,
+        error: enabled
+          ? "Could not enable autostart. Ensure the built server files exist (npm run build) and startup permissions are available."
+          : "Could not disable autostart.",
+      });
+      return;
+    }
     res.json({
-      success,
+      success: true,
       enabled: info.enabled,
       platform: info.platform,
       targetPath: info.targetPath,

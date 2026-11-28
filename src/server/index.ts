@@ -568,6 +568,9 @@ if (!isTest) {
     console.warn(`[Providers] Could not seed default providers on boot:`, err);
   }
 
+  let activeHost = host;
+  let retriedFallbackHost = false;
+
   server = app.listen(port, host, () => {
     serverLifecycle.setServer(server);
     try {
@@ -575,7 +578,7 @@ if (!isTest) {
     } catch {
       // Best-effort
     }
-    logger.info("SERVER", `[${APP_NAME} v${APP_VERSION}] Gateway running at http://${host}:${port}`);
+    logger.info("SERVER", `[${APP_NAME} v${APP_VERSION}] Gateway running at http://${activeHost}:${port}`);
 
     // Backfill historical logs into daily_usage_stats if needed
     try {
@@ -624,6 +627,18 @@ if (!isTest) {
         console.warn(`[Tray] Could not initialize system tray:`, err);
       }
     }
+  });
+
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRNOTAVAIL" && !retriedFallbackHost && activeHost !== DEFAULT_HOST) {
+      retriedFallbackHost = true;
+      logger.warn("SERVER", `Configured host "${activeHost}" is unavailable on boot; falling back to ${DEFAULT_HOST}:${port}`);
+      activeHost = DEFAULT_HOST;
+      server.listen(port, DEFAULT_HOST);
+      return;
+    }
+    logger.error("SERVER", `Failed to bind gateway server on ${activeHost}:${port}: ${err.message}`);
+    process.exit(1);
   });
 
   process.on("SIGINT", () => {

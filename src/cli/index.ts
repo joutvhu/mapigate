@@ -128,12 +128,13 @@ program
   .option("-p, --port <number>", "Port to run the gateway server", String(DEFAULT_PORT))
   .option("-H, --host <host>", "Host to bind on", DEFAULT_HOST)
   .option("-t, --tray", "Run in system tray mode (background)")
+  .option("-d, --daemon", "Run as a background daemon process")
   .option("-n, --no-browser", "Don't open browser automatically")
   .action(async (options) => {
     const port = Number(options.port) || DEFAULT_PORT;
     const host = (options.host || DEFAULT_HOST) === "0.0.0.0" ? "localhost" : (options.host || DEFAULT_HOST);
 
-    if (options.tray) {
+    if (options.tray || options.daemon) {
       const isListening = await ProcessManager.isServerListening(port);
       if (!isListening) {
         const res = await ProcessManager.startDaemon(port);

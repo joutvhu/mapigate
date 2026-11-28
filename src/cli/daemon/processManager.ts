@@ -17,10 +17,14 @@ export class ProcessManager {
     return PortHelper.isPortListening(port, host);
   }
 
-  public static async waitForReady(port: number, timeoutMs: number = 8000): Promise<boolean> {
+  public static async waitForReady(
+    port: number,
+    timeoutMs: number = 8000,
+    host: string = DEFAULT_HOST
+  ): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (await this.isServerListening(port)) {
+      if (await this.isServerListening(port, host)) {
         return true;
       }
       await new Promise((r) => setTimeout(r, 200));
@@ -57,10 +61,13 @@ export class ProcessManager {
     return { cmd, args, shell };
   }
 
-  public static async startDaemon(port: number = DEFAULT_PORT): Promise<{ success: boolean; pid?: number; message: string }> {
+  public static async startDaemon(
+    port: number = DEFAULT_PORT,
+    host: string = DEFAULT_HOST
+  ): Promise<{ success: boolean; pid?: number; message: string }> {
     const existingPid = PidFileManager.readPid();
     const isRunning = existingPid ? PidFileManager.isProcessRunning(existingPid) : false;
-    const isListening = await this.isServerListening(port);
+    const isListening = await this.isServerListening(port, host);
 
     if (existingPid && isRunning && isListening) {
       return {
@@ -75,14 +82,14 @@ export class ProcessManager {
       const orphanPids = PortHelper.getAllPidsOnPort(port);
       if (orphanPids.length > 0) {
         PortHelper.cleanPort(port);
-        await PortHelper.waitForPortRelease(port, 3000);
+        await PortHelper.waitForPortRelease(port, 3000, host);
       }
       if (existingPid) {
         PidFileManager.removePid();
       }
 
       // Check if port is still occupied
-      if (await this.isServerListening(port)) {
+      if (await this.isServerListening(port, host)) {
         return {
           success: false,
           message: `Port ${port} is in use by an orphan process (${orphanPids.join(", ") || "unknown"}) and could not be released.`,
@@ -110,6 +117,7 @@ export class ProcessManager {
       env: {
         ...process.env,
         PORT: String(port),
+        HOST: host,
         MAPIGATE_DAEMON: "1",
         MAPIGATE_TRAY: "1",
       },
@@ -128,12 +136,12 @@ export class ProcessManager {
     child.unref();
     PidFileManager.writePid(child.pid, port);
 
-    const isReady = await this.waitForReady(port);
+    const isReady = await this.waitForReady(port, 8000, host);
     if (isReady) {
       return {
         success: true,
         pid: child.pid,
-        message: `${APP_NAME} started successfully in background (PID: ${child.pid}) on http://${DEFAULT_HOST}:${port}`,
+        message: `${APP_NAME} started successfully in background (PID: ${child.pid}) on http://${host}:${port}`,
       };
     } else {
       return {
