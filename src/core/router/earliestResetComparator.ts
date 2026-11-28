@@ -8,6 +8,7 @@ export interface AntigravityQuotaMetrics {
   isExhausted: boolean;
   weeklyResetRemainingMs: number;
   sessionResetRemainingMs: number;
+  effectiveResetRemainingMs: number;
   remainingPercentage: number;
 }
 
@@ -16,6 +17,29 @@ export interface GenericQuotaMetrics {
   isExhausted: boolean;
   resetRemainingMs: number;
   remainingPercentage: number;
+}
+
+function getBucketRemaining(
+  bucket: NormalizedQuotaItem | undefined,
+  hasReset: boolean = false
+): { remainingPct: number; hasRemaining: boolean } {
+  if (!bucket || hasReset) {
+    return { remainingPct: 100, hasRemaining: true };
+  }
+  const pct = bucket.remainingPercentage ?? 100;
+  if (pct > 0) {
+    return { remainingPct: pct, hasRemaining: true };
+  }
+  if (
+    typeof bucket.total === "number" &&
+    bucket.total > 0 &&
+    typeof bucket.used === "number" &&
+    bucket.used < bucket.total
+  ) {
+    const exactPct = ((bucket.total - bucket.used) / bucket.total) * 100;
+    return { remainingPct: exactPct, hasRemaining: true };
+  }
+  return { remainingPct: 0, hasRemaining: false };
 }
 
 /**
@@ -66,6 +90,7 @@ export function getAntigravityMetrics(
       isExhausted: false,
       weeklyResetRemainingMs: Infinity,
       sessionResetRemainingMs: Infinity,
+      effectiveResetRemainingMs: Infinity,
       remainingPercentage: 100,
     };
   }
@@ -96,7 +121,7 @@ export function getAntigravityMetrics(
   } else {
     // If model is unspecified or ambiguous: find earliest resetting weekly bucket with remaining > 0
     const weeklyBuckets = quotas.filter((q) => /weekly/i.test(q.label));
-    const availableWeeklies = weeklyBuckets.filter((q) => (q.remainingPercentage ?? 0) > 0);
+    const availableWeeklies = weeklyBuckets.filter((q) => getBucketRemaining(q).hasRemaining);
     const candidateWeeklies = availableWeeklies.length > 0 ? availableWeeklies : weeklyBuckets;
 
     weeklyBucket = candidateWeeklies.reduce<NormalizedQuotaItem | undefined>((earliest, cur) => {
@@ -106,7 +131,8 @@ export function getAntigravityMetrics(
       return tCur < tEarliest ? cur : earliest;
     }, undefined);
 
-    sessionBucket = quotas.find((q) => /5h|session|daily/i.test(q.label));
+    const sessionBuckets = quotas.filter((q) => /5h|session|daily/i.test(q.label));
+    sessionBucket = sessionBuckets.find((q) => getBucketRemaining(q).hasRemaining) ?? sessionBuckets[0];
   }
 
   const WEEKLY_CYCLE_MS = 7 * 86400 * 1000;
@@ -150,19 +176,48 @@ export function getAntigravityMetrics(
     }
   }
 
-  // If the reset timestamp has passed, the account has reset and recovered its quota
-  const weeklyRemainingPct = weeklyHasReset ? 100 : (weeklyBucket?.remainingPercentage ?? 100);
-  const sessionRemainingPct = sessionHasReset ? 100 : (sessionBucket?.remainingPercentage ?? 100);
+  const hasWeeklyBucket = Boolean(weeklyBucket);
+  const hasSessionBucket = Boolean(sessionBucket);
+  const weeklyRem = getBucketRemaining(weeklyBucket, weeklyHasReset);
+  const sessionRem = getBucketRemaining(sessionBucket, sessionHasReset);
 
-  // Account is exhausted if either bucket is at 0% and has NOT reset yet
-  const isExhausted = weeklyRemainingPct === 0 || sessionRemainingPct === 0;
+  // An account is only exhausted if:
+  // - Its 5h session bucket is exhausted (cannot make calls in the current 5h window), OR
+  // - It has no 5h session bucket and its weekly bucket is exhausted.
+  // If weekly is 0% (or rounded down to 0% while used < total) but 5h still has quota,
+  // keep the account active so the remaining 5h quota is not wasted.
+  const isExhausted = hasSessionBucket
+    ? !sessionRem.hasRemaining
+    : hasWeeklyBucket
+    ? !weeklyRem.hasRemaining
+    : false;
+
+  const weeklyHasPositivePct =
+    hasWeeklyBucket &&
+    weeklyRem.hasRemaining &&
+    (weeklyHasReset || (weeklyBucket?.remainingPercentage ?? 100) > 0);
+
+  // When weekly still has >0% quota, prioritize weekly reset window.
+  // When weekly is at 0% (or rounded to 0% with tiny remainder) and 5h still has quota,
+  // track the 5h session reset window so the leftover 5h quota is drained before it expires.
+  const effectiveResetRemainingMs = weeklyHasPositivePct
+    ? weeklyResetRemainingMs
+    : hasSessionBucket && sessionRem.hasRemaining
+    ? Math.min(weeklyResetRemainingMs, sessionResetRemainingMs)
+    : Math.min(weeklyResetRemainingMs, sessionResetRemainingMs);
+
+  const remainingPercentage =
+    hasSessionBucket && sessionRem.hasRemaining && !weeklyHasPositivePct
+      ? sessionRem.remainingPct
+      : Math.min(weeklyRem.remainingPct, sessionRem.remainingPct);
 
   return {
     hasQuotaData: true,
     isExhausted,
     weeklyResetRemainingMs,
     sessionResetRemainingMs,
-    remainingPercentage: Math.min(weeklyRemainingPct, sessionRemainingPct),
+    effectiveResetRemainingMs,
+    remainingPercentage,
   };
 }
 
@@ -193,9 +248,9 @@ export function getGenericQuotaMetrics(
   let anyExhausted = false;
 
   for (const bucket of quotaResult.quotas) {
-    const remPct = bucket.remainingPercentage ?? 100;
-    if (remPct === 0) anyExhausted = true;
-    if (remPct < minRemainingPct) minRemainingPct = remPct;
+    const rem = getBucketRemaining(bucket, false);
+    if (!rem.hasRemaining) anyExhausted = true;
+    if (rem.remainingPct < minRemainingPct) minRemainingPct = rem.remainingPct;
   }
 
   const ts = toEpochMs(targetBucket?.resetAt);
@@ -265,15 +320,20 @@ export function compareAccountsEarliestReset(
       if (mA.isExhausted && !mB.isExhausted) return 1;
 
       // 2b. Both are NOT exhausted:
-      // KEY PRINCIPLE: Prioritize the account whose Weekly quota resets sooner!
-      // This maximizes "use-it-or-lose-it" weekly quota usage before the reset window closes,
-      // and preserves weekly quota on accounts whose reset is several days away.
+      // KEY PRINCIPLE: Prioritize the account whose active quota window resets sooner!
+      // Normally this is the Weekly reset window; when Weekly is at 0% (or rounded to 0%)
+      // and 5h still has remaining quota, effectiveResetRemainingMs tracks the 5h reset window
+      // so leftover 5h quota is consumed before expiring.
       if (!mA.isExhausted && !mB.isExhausted) {
+        if (mA.effectiveResetRemainingMs !== mB.effectiveResetRemainingMs) {
+          return mA.effectiveResetRemainingMs - mB.effectiveResetRemainingMs;
+        }
+
+        // Secondary tie-breaker: weekly reset time, then 5h session reset time
         if (mA.weeklyResetRemainingMs !== mB.weeklyResetRemainingMs) {
           return mA.weeklyResetRemainingMs - mB.weeklyResetRemainingMs;
         }
 
-        // Secondary tie-breaker: 5h session reset time
         if (mA.sessionResetRemainingMs !== mB.sessionResetRemainingMs) {
           return mA.sessionResetRemainingMs - mB.sessionResetRemainingMs;
         }

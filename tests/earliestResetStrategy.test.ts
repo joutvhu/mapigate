@@ -164,23 +164,40 @@ test("Antigravity - Model family differentiation (Gemini vs Claude/GPT)", () => 
   assert.ok(cmpClaude > 0, "Account B should be picked for Claude because its Claude & GPT Weekly resets sooner");
 });
 
-test("Antigravity - Exhausted accounts (0% quota) are deprioritized", () => {
+test("Antigravity - Exhausted accounts (5h = 0% or weekly-only = 0%) are deprioritized", () => {
   const fixedNow = 1740000000000;
 
-  // Account Exhausted: Weekly resets in 30 minutes, but remaining is 0%
-  const accountExhausted: ProviderAccount = {
-    id: "acc_exh",
+  // Account Exhausted: 5h session is at 0% (resets in 30m), even though Weekly still has 80%
+  const accountExhausted5h: ProviderAccount = {
+    id: "acc_exh_5h",
     providerId: "antigravity",
-    name: "Account Exhausted",
+    name: "Account Exhausted 5h",
     apiKeyEncrypted: "",
     isActive: true,
     rateLimitHits: 0,
     cachedQuotas: JSON.stringify({
-      accountId: "acc_exh",
+      accountId: "acc_exh_5h",
       providerId: "antigravity",
       quotas: [
-        { label: "Gemini (Weekly)", remainingPercentage: 0, resetAt: fixedNow + 30 * 60 * 1000 },
-        { label: "Gemini (5h)", remainingPercentage: 100, resetAt: fixedNow + 3 * 3600 * 1000 },
+        { label: "Gemini (Weekly)", remainingPercentage: 80, resetAt: fixedNow + 2 * 86400 * 1000 },
+        { label: "Gemini (5h)", remainingPercentage: 0, used: 1000, total: 1000, resetAt: fixedNow + 30 * 60 * 1000 },
+      ],
+    }),
+  };
+
+  // Account Exhausted (Weekly-only bucket like Argon): Weekly is 0% with no 5h bucket
+  const accountExhaustedWeeklyOnly: ProviderAccount = {
+    id: "acc_exh_weekly_only",
+    providerId: "antigravity",
+    name: "Account Exhausted Weekly Only",
+    apiKeyEncrypted: "",
+    isActive: true,
+    rateLimitHits: 0,
+    cachedQuotas: JSON.stringify({
+      accountId: "acc_exh_weekly_only",
+      providerId: "antigravity",
+      quotas: [
+        { label: "Gemini 4 Argon (Weekly)", remainingPercentage: 0, used: 4000, total: 4000, resetAt: fixedNow + 30 * 60 * 1000 },
       ],
     }),
   };
@@ -199,12 +216,117 @@ test("Antigravity - Exhausted accounts (0% quota) are deprioritized", () => {
       quotas: [
         { label: "Gemini (Weekly)", remainingPercentage: 50, resetAt: fixedNow + 3 * 86400 * 1000 },
         { label: "Gemini (5h)", remainingPercentage: 100, resetAt: fixedNow + 3 * 3600 * 1000 },
+        { label: "Gemini 4 Argon (Weekly)", remainingPercentage: 50, resetAt: fixedNow + 3 * 86400 * 1000 },
       ],
     }),
   };
 
-  const cmp = compareAccountsEarliestReset(accountExhausted, accountHealthy, "antigravity", "gemini-2.5-pro", fixedNow);
-  assert.ok(cmp > 0, "Healthy account must be preferred over exhausted account even if exhausted account resets sooner");
+  const cmp5h = compareAccountsEarliestReset(accountExhausted5h, accountHealthy, "antigravity", "gemini-2.5-pro", fixedNow);
+  assert.ok(cmp5h > 0, "Healthy account must be preferred over account whose 5h quota is exhausted (0%)");
+
+  const cmpArgon = compareAccountsEarliestReset(accountExhaustedWeeklyOnly, accountHealthy, "antigravity", "gemini-4-argon", fixedNow);
+  assert.ok(cmpArgon > 0, "Healthy account must be preferred over weekly-only exhausted account");
+});
+
+test("Antigravity - Leftover 5h quota is utilized when Weekly is 0% (or rounded to 0%)", () => {
+  const fixedNow = 1740000000000;
+
+  // Matches real scenario: Gemini (5h) = 14% (857/1000, resets in 44m),
+  // Gemini (Weekly) = 0% rounded (3989/4000, resets in 4d 12h)
+  const accountLeftover5hRounded: ProviderAccount = {
+    id: "acc_leftover_rounded",
+    providerId: "antigravity",
+    name: "Account Leftover 5h (Rounded Weekly 0%)",
+    apiKeyEncrypted: "",
+    isActive: true,
+    rateLimitHits: 0,
+    cachedQuotas: JSON.stringify({
+      accountId: "acc_leftover_rounded",
+      providerId: "antigravity",
+      quotas: [
+        { label: "Gemini (5h)", used: 857, total: 1000, remainingPercentage: 14, resetAt: fixedNow + 44 * 60 * 1000 },
+        { label: "Gemini (Weekly)", used: 3989, total: 4000, remainingPercentage: 0, resetAt: fixedNow + (4 * 86400 + 12 * 3600) * 1000 },
+      ],
+    }),
+  };
+
+  // Same 5h leftover (14%, 44m), but Weekly is strictly 0 (4000/4000)
+  const accountLeftover5hStrictZeroWeekly: ProviderAccount = {
+    id: "acc_leftover_strict",
+    providerId: "antigravity",
+    name: "Account Leftover 5h (Strict Weekly 0%)",
+    apiKeyEncrypted: "",
+    isActive: true,
+    rateLimitHits: 0,
+    cachedQuotas: JSON.stringify({
+      accountId: "acc_leftover_strict",
+      providerId: "antigravity",
+      quotas: [
+        { label: "Gemini (5h)", used: 857, total: 1000, remainingPercentage: 14, resetAt: fixedNow + 44 * 60 * 1000 },
+        { label: "Gemini (Weekly)", used: 4000, total: 4000, remainingPercentage: 0, resetAt: fixedNow + (4 * 86400 + 12 * 3600) * 1000 },
+      ],
+    }),
+  };
+
+  // Fresh account: Weekly 100% resets in 7d, 5h 100% resets in 5h
+  const accountFresh: ProviderAccount = {
+    id: "acc_fresh",
+    providerId: "antigravity",
+    name: "Account Fresh",
+    apiKeyEncrypted: "",
+    isActive: true,
+    rateLimitHits: 0,
+    cachedQuotas: JSON.stringify({
+      accountId: "acc_fresh",
+      providerId: "antigravity",
+      quotas: [
+        { label: "Gemini (5h)", used: 0, total: 1000, remainingPercentage: 100, resetAt: fixedNow + 5 * 3600 * 1000 },
+        { label: "Gemini (Weekly)", used: 0, total: 4000, remainingPercentage: 100, resetAt: fixedNow + 7 * 86400 * 1000 },
+      ],
+    }),
+  };
+
+  // Account with Weekly resetting even sooner (30m) than the 44m 5h window
+  const accountWeekly30m: ProviderAccount = {
+    id: "acc_weekly_30m",
+    providerId: "antigravity",
+    name: "Account Weekly 30m",
+    apiKeyEncrypted: "",
+    isActive: true,
+    rateLimitHits: 0,
+    cachedQuotas: JSON.stringify({
+      accountId: "acc_weekly_30m",
+      providerId: "antigravity",
+      quotas: [
+        { label: "Gemini (5h)", used: 0, total: 1000, remainingPercentage: 100, resetAt: fixedNow + 5 * 3600 * 1000 },
+        { label: "Gemini (Weekly)", used: 2000, total: 4000, remainingPercentage: 50, resetAt: fixedNow + 30 * 60 * 1000 },
+      ],
+    }),
+  };
+
+  const mRounded = getAntigravityMetrics(accountLeftover5hRounded, "gemini-2.5-pro", fixedNow);
+  assert.equal(mRounded.isExhausted, false, "Account with remaining 5h quota must NOT be marked exhausted");
+  assert.equal(mRounded.effectiveResetRemainingMs, 44 * 60 * 1000);
+
+  const mStrict = getAntigravityMetrics(accountLeftover5hStrictZeroWeekly, "gemini-2.5-pro", fixedNow);
+  assert.equal(mStrict.isExhausted, false, "Account with remaining 5h quota and 0% weekly must still drain 5h quota");
+  assert.equal(mStrict.effectiveResetRemainingMs, 44 * 60 * 1000);
+
+  // Should pick leftover 5h (44m) before Fresh (7d)
+  assert.ok(
+    compareAccountsEarliestReset(accountLeftover5hRounded, accountFresh, "antigravity", "gemini-2.5-pro", fixedNow) < 0,
+    "Should use leftover 5h quota (44m) before switching to fresh account (7d)"
+  );
+  assert.ok(
+    compareAccountsEarliestReset(accountLeftover5hStrictZeroWeekly, accountFresh, "antigravity", "gemini-2.5-pro", fixedNow) < 0,
+    "Should use leftover 5h quota (44m) even when Weekly is strictly 0% before fresh account (7d)"
+  );
+
+  // Should still prefer account whose Weekly resets in 30m (30m < 44m)
+  assert.ok(
+    compareAccountsEarliestReset(accountWeekly30m, accountLeftover5hStrictZeroWeekly, "antigravity", "gemini-2.5-pro", fixedNow) < 0,
+    "Account with Weekly resetting in 30m should beat 5h resetting in 44m"
+  );
 });
 
 test("Antigravity - Tie-breaker when Weekly resets at the same time", () => {
