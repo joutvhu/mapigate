@@ -12,6 +12,10 @@ export interface EditAccountData {
   isActive: boolean;
   rawApiKey?: string;
   providerSpecificData?: Record<string, any>;
+  providerImage?: string;
+  providerName?: string;
+  providerColor?: string;
+  providerIconBg?: string;
 }
 
 export interface EditAccountModalProps {
@@ -215,10 +219,10 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
         <div className="flex items-center justify-between pb-3 border-b border-[#1E293B]">
           <div className="flex items-center gap-2.5">
             <ToolIcon
-              src={regProvider?.image || `/assets/providers/${account.providerId}/icon.png`}
-              name={regProvider?.name || account.providerId}
-              color={regProvider?.color || "#3B82F6"}
-              iconBg={regProvider?.iconBg}
+              src={regProvider?.image || account.providerImage}
+              name={regProvider?.name || account.providerName || account.providerId}
+              color={regProvider?.color || account.providerColor || "#3B82F6"}
+              iconBg={regProvider?.iconBg ?? account.providerIconBg}
               size="sm"
             />
             <div>
@@ -226,7 +230,7 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
                 Edit Account
               </h3>
               <div className="text-[11px] text-slate-400 font-mono">
-                {regProvider?.name || account.providerId.toUpperCase()} • {account.id}
+                {regProvider?.name || account.providerName || account.providerId.toUpperCase()} • {account.id}
               </div>
             </div>
           </div>

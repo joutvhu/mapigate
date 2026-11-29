@@ -290,6 +290,10 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
       name: conn.name,
       isActive: conn.isActive,
       providerSpecificData: conn.providerSpecificData,
+      providerImage: provider.image,
+      providerName: provider.name,
+      providerColor: provider.color,
+      providerIconBg: provider.iconBg,
     });
   };
 

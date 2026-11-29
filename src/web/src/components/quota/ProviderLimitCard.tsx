@@ -70,8 +70,8 @@ export const ProviderLimitCard: React.FC<ProviderLimitCardProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             {/* Provider Avatar */}
             <ToolIcon
-              src={regProvider?.image || `/assets/providers/${account.providerId}/icon.png`}
-              name={account.providerId}
+              src={regProvider?.image}
+              name={regProvider?.name || account.providerId}
               color={providerColor}
               iconBg={regProvider?.iconBg}
               size="md"
