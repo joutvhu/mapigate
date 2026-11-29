@@ -6,6 +6,7 @@ import {
   clearPublicDnsAgents,
   getPublicDnsAgent,
   resolveKeepAliveTimeouts,
+  resolveUpstreamHeadersTimeoutMs,
 } from "../../shared/utils/dnsResolver.js";
 import { isMitmHost } from "../../mitm/toolsHelper.js";
 
@@ -14,13 +15,13 @@ const MAX_PROXY_DISPATCHERS = 50;
 const proxyDispatchers = new Map<string, ProxyAgent>();
 const directDispatchers = new Map<string, UndiciAgent>();
 
-// Dead keep-alive sockets surface as these codes/substrings; DNS, connect-refused and TLS
-// failures are excluded so a real unreachable host is never mistaken for a stale socket.
+// Dead keep-alive sockets surface as these codes/substrings; DNS, connect-refused, TLS,
+// and headers-timeout failures are excluded so unreachable hosts or already-sent slow
+// requests are not replayed blindly (which would double 300s waits or double-bill).
 export const STALE_SOCKET_ERROR_CODES = new Set([
   "UND_ERR_SOCKET",
   "ECONNRESET",
   "EPIPE",
-  "UND_ERR_HEADERS_TIMEOUT",
 ]);
 
 export const NON_STALE_SOCKET_ERROR_CODES = new Set([
@@ -30,6 +31,7 @@ export const NON_STALE_SOCKET_ERROR_CODES = new Set([
   "EHOSTUNREACH",
   "ENETUNREACH",
   "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
   "UND_ERR_INVALID_ARG",
 ]);
 
@@ -85,6 +87,7 @@ function buildDirectAgent(
     },
     keepAliveTimeout,
     keepAliveMaxTimeout,
+    headersTimeout: resolveUpstreamHeadersTimeoutMs(),
   });
   directDispatchers.set(key, agent);
   return agent;
@@ -122,6 +125,7 @@ export function getProxyDispatcher(proxyUrl: string, insecure = false): ProxyAge
     }
     dispatcher = new ProxyAgent({
       uri: proxyUrl,
+      headersTimeout: resolveUpstreamHeadersTimeoutMs(),
       connect: { ...EYEBALLS_CONNECT },
       requestTls: {
         ecdhCurve: TLS_ECDH_CURVE,

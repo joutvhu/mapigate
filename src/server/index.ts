@@ -572,6 +572,9 @@ if (!isTest) {
   let retriedFallbackHost = false;
 
   server = app.listen(port, host, () => {
+    // Disable Node's default 300s requestTimeout so long-running AI streaming / reasoning
+    // requests are governed by upstream AbortSignal timeouts rather than closing with 499.
+    server.requestTimeout = 0;
     serverLifecycle.setServer(server);
     try {
       PidFileManager.writePid(process.pid, port);

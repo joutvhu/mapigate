@@ -20,11 +20,24 @@ export const EYEBALLS_CONNECT = {
 
 export const DEFAULT_KEEPALIVE_TIMEOUT_MS = 4 * 1000;
 export const FRESH_RETRY_KEEPALIVE_TIMEOUT_MS = 1;
+export const DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS = 120 * 1000;
 
 export function resolveKeepAliveTimeouts(): { keepAliveTimeout: number; keepAliveMaxTimeout: number } {
   const raw = Number(process.env.MAPIGATE_FETCH_KEEPALIVE_TIMEOUT_MS);
   const timeout = Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_KEEPALIVE_TIMEOUT_MS;
   return { keepAliveTimeout: timeout, keepAliveMaxTimeout: timeout };
+}
+
+export function resolveUpstreamHeadersTimeoutMs(): number {
+  const rawEnv = process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS;
+  if (rawEnv === undefined || rawEnv.trim() === "") {
+    return DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS;
+  }
+  const raw = Number(rawEnv);
+  if (Number.isFinite(raw) && raw >= 0) {
+    return raw;
+  }
+  return DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS;
 }
 
 let publicResolver: dns.Resolver | null = null;
@@ -94,9 +107,11 @@ let publicDnsFreshAgentInstance: UndiciAgent | null = null;
 
 function createPublicDnsAgent(keepAliveTimeout: number, keepAliveMaxTimeout: number): UndiciAgent {
   const { resolve4 } = getResolver();
+  const headersTimeout = resolveUpstreamHeadersTimeoutMs();
   return new UndiciAgent({
     keepAliveTimeout,
     keepAliveMaxTimeout,
+    headersTimeout,
     connect: {
       ...EYEBALLS_CONNECT,
       ecdhCurve: TLS_ECDH_CURVE,

@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import https from "node:https";
 import zlib from "node:zlib";
+import { Agent as UndiciAgent, fetch as undiciFetch } from "undici";
 import { HOST_REWRITE } from "../../shared/constants/mitmToolHosts.js";
 import { serverLifecycle } from "../../server/lifecycle.js";
 import { SettingsRepository } from "../../storage/repositories/settingsRepo.js";
@@ -292,10 +293,67 @@ export function decompressBuffer(buffer: Buffer, encoding?: string | string[]): 
   return buffer;
 }
 
+const initialGlobalFetch = globalThis.fetch;
+let routerDispatcherInstance: UndiciAgent | null = null;
+
+export function getRouterDispatcher(): UndiciAgent {
+  if (!routerDispatcherInstance) {
+    // MITM -> Gateway loopback must never enforce Undici's 300s headersTimeout/bodyTimeout,
+    // because the Gateway itself manages upstream timeouts and multi-candidate combo failover.
+    routerDispatcherInstance = new UndiciAgent({
+      headersTimeout: 0,
+      bodyTimeout: 0,
+    });
+  }
+  return routerDispatcherInstance;
+}
+
+export async function clearRouterDispatcher(): Promise<void> {
+  if (routerDispatcherInstance) {
+    const inst = routerDispatcherInstance;
+    routerDispatcherInstance = null;
+    try {
+      await inst.close();
+    } catch {}
+  }
+}
+
+export function createClientAbortSignal(
+  req: IncomingMessage,
+  res: ServerResponse
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const onAbort = () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  if (typeof res?.once === "function") {
+    res.once("close", onAbort);
+  }
+  if (typeof req?.once === "function") {
+    req.once("aborted", onAbort);
+  }
+  const cleanup = () => {
+    if (typeof res?.removeListener === "function") {
+      res.removeListener("close", onAbort);
+    }
+    if (typeof req?.removeListener === "function") {
+      req.removeListener("aborted", onAbort);
+    }
+  };
+  return { signal: controller.signal, cleanup };
+}
+
+export interface FetchRouterOptions {
+  signal?: AbortSignal;
+}
+
 export async function fetchRouter(
   openaiBody: any,
   path = "/v1/chat/completions",
-  clientHeaders: IncomingHttpHeaders = {}
+  clientHeaders: IncomingHttpHeaders = {},
+  options?: FetchRouterOptions
 ): Promise<Response> {
   const forwarded: Record<string, string> = {};
   for (const [k, v] of Object.entries(clientHeaders)) {
@@ -305,8 +363,7 @@ export async function fetchRouter(
   }
 
   const { baseUrl, authHeader } = getRouterTarget();
-
-  const response = await fetch(`${baseUrl}${path}`, {
+  const fetchInit: RequestInit = {
     method: "POST",
     headers: {
       ...forwarded,
@@ -314,9 +371,17 @@ export async function fetchRouter(
       ...(authHeader ? { Authorization: authHeader } : {}),
     },
     body: JSON.stringify(openaiBody),
-  });
+    ...(options?.signal ? { signal: options.signal } : {}),
+  };
 
-  return response;
+  if (globalThis.fetch !== initialGlobalFetch) {
+    return await globalThis.fetch(`${baseUrl}${path}`, fetchInit);
+  }
+
+  return (await (undiciFetch as any)(`${baseUrl}${path}`, {
+    ...fetchInit,
+    dispatcher: getRouterDispatcher(),
+  })) as globalThis.Response;
 }
 
 /**

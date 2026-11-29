@@ -1,7 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { waitForDrainOrClose, pipeSSE } from "../src/mitm/handlers/base.js";
+import {
+  waitForDrainOrClose,
+  pipeSSE,
+  createClientAbortSignal,
+  fetchRouter,
+  getRouterDispatcher,
+  clearRouterDispatcher,
+} from "../src/mitm/handlers/base.js";
+import { interceptKiro } from "../src/mitm/handlers/kiro/interceptor.js";
 
 class MockResponse extends EventEmitter {
   public writableEnded = false;
@@ -154,6 +162,94 @@ describe("Stream Backpressure & Downstream Disconnect Cancellation", () => {
       await pipePromise;
       assert.equal(drainAwaited, true);
       assert.equal(mockRes.writtenChunks.length, 2, "Should resume writing after drain");
+    });
+  });
+
+  describe("createClientAbortSignal and fetchRouter pre-header cancellation", () => {
+    it("aborts signal when res emits close before writableEnded", () => {
+      const mockReq = new EventEmitter() as any;
+      const mockRes = new MockResponse() as any;
+      const { signal, cleanup } = createClientAbortSignal(mockReq, mockRes);
+
+      assert.equal(signal.aborted, false);
+      mockRes.emit("close");
+      assert.equal(signal.aborted, true);
+      cleanup();
+    });
+
+    it("does not abort signal when res closes normally after writableEnded", () => {
+      const mockReq = new EventEmitter() as any;
+      const mockRes = new MockResponse() as any;
+      const { signal, cleanup } = createClientAbortSignal(mockReq, mockRes);
+
+      mockRes.end();
+      mockRes.emit("close");
+      assert.equal(signal.aborted, false);
+      cleanup();
+    });
+
+    it("interceptKiro aborts in-flight fetchRouter request when client disconnects before headers arrive", async () => {
+      const originalFetch = globalThis.fetch;
+      let capturedSignal: AbortSignal | undefined;
+      let abortedEventFired = false;
+
+      globalThis.fetch = ((_url: any, init?: RequestInit) => {
+        capturedSignal = init?.signal ?? undefined;
+        return new Promise((_resolve, reject) => {
+          if (capturedSignal) {
+            capturedSignal.addEventListener("abort", () => {
+              abortedEventFired = true;
+              const err = new Error("The operation was aborted");
+              err.name = "AbortError";
+              reject(err);
+            });
+          }
+        });
+      }) as typeof fetch;
+
+      const mockReq = new EventEmitter() as any;
+      mockReq.url = "/v1/responses";
+      mockReq.headers = { host: "runtime.us-east-1.kiro.dev" };
+      const mockRes = new MockResponse() as any;
+
+      try {
+        const bodyBuf = Buffer.from(JSON.stringify({ model: "gemini-4-neon", input: "hello" }));
+        const interceptPromise = interceptKiro(mockReq, mockRes, bodyBuf, "combo/gemini-4-neon");
+
+        await new Promise((r) => setTimeout(r, 10));
+        assert.ok(capturedSignal, "fetchRouter should receive an AbortSignal");
+        assert.equal(capturedSignal.aborted, false);
+
+        mockRes.emit("close");
+        await interceptPromise;
+
+        assert.equal(abortedEventFired, true, "In-flight fetchRouter call must be aborted on client close");
+        assert.equal(mockRes.writtenChunks.length, 0, "Should not write 500 error body to disconnected client");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("fetchRouter forwards AbortSignal and router dispatcher initializes cleanly", async () => {
+      const dispatcher = getRouterDispatcher();
+      assert.ok(dispatcher);
+      await clearRouterDispatcher();
+
+      const originalFetch = globalThis.fetch;
+      const ac = new AbortController();
+      let seenSignal: AbortSignal | undefined;
+      globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+        seenSignal = init?.signal ?? undefined;
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch;
+
+      try {
+        const res = await fetchRouter({ model: "test" }, "/v1/responses", {}, { signal: ac.signal });
+        assert.equal(res.status, 200);
+        assert.equal(seenSignal, ac.signal);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
     });
   });
 });

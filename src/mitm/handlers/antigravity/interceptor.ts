@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { fetchRouter, waitForDrainOrClose } from "../base.js";
+import { createClientAbortSignal, fetchRouter, waitForDrainOrClose } from "../base.js";
 import {
   convertGeminiToOpenAI,
   convertOpenAIToGeminiResponse,
@@ -16,11 +16,12 @@ export async function interceptAntigravity(
   mappedModel: string
 ): Promise<void> {
   const isStream = req.url?.includes(":streamGenerateContent");
+  const { signal, cleanup } = createClientAbortSignal(req, res);
   try {
     const rawBody = JSON.parse(bodyBuffer.toString("utf-8")) as GeminiRequestBody;
     const openaiPayload = convertGeminiToOpenAI(rawBody, mappedModel, !!isStream);
 
-    const routerRes = await fetchRouter(openaiPayload, "/v1/chat/completions", req.headers);
+    const routerRes = await fetchRouter(openaiPayload, "/v1/chat/completions", req.headers, { signal });
 
     if (!routerRes.ok) {
       const errText = await routerRes.text().catch(() => "");
@@ -135,6 +136,9 @@ export async function interceptAntigravity(
       }
     }
   } catch (error: any) {
+    if (signal.aborted || res.destroyed || res.writableEnded) {
+      return;
+    }
     if (isStream) {
       if (!res.headersSent) {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -146,5 +150,7 @@ export async function interceptAntigravity(
       }
       res.end(JSON.stringify({ error: { message: error.message, type: "mitm_error" } }));
     }
+  } finally {
+    cleanup();
   }
 }

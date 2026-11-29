@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { fetchRouter, pipeSSE, pipeTransformedEventStream } from "../base.js";
+import { createClientAbortSignal, fetchRouter, pipeSSE, pipeTransformedEventStream } from "../base.js";
 import { initKiroState, isBinaryEventStream } from "./state.js";
 import {
   convertOpenAIToKiro,
@@ -36,6 +36,7 @@ export async function interceptKiro(
   bodyBuffer: Buffer,
   mappedModel: string
 ): Promise<void> {
+  const { signal, cleanup } = createClientAbortSignal(req, res);
   try {
     if (isBinaryEventStream(bodyBuffer)) {
       throw new Error(`Binary EventStream format detected (${bodyBuffer.length}B)`);
@@ -57,7 +58,7 @@ export async function interceptKiro(
         "x-client-tool": "kiro",
         ...(conversationId ? { "x-session-id": conversationId } : {}),
       };
-      const routerRes = await fetchRouter(body, "/v1/responses", routerHeaders);
+      const routerRes = await fetchRouter(body, "/v1/responses", routerHeaders, { signal });
       await pipeSSE(routerRes, res);
       return;
     }
@@ -81,11 +82,14 @@ export async function interceptKiro(
       "x-client-tool": "kiro",
       ...(conversationId ? { "x-session-id": conversationId } : {}),
     };
-    const routerRes = await fetchRouter(openaiBody, "/v1/chat/completions", routerHeaders);
+    const routerRes = await fetchRouter(openaiBody, "/v1/chat/completions", routerHeaders, { signal });
     const state = initKiroState(mappedModel, conversationId);
 
     await pipeTransformedEventStream(routerRes, res, convertOpenAIToKiro, state);
   } catch (error: any) {
+    if (signal.aborted || res.destroyed || res.writableEnded) {
+      return;
+    }
     if (!res.headersSent) {
       res.writeHead(500, { "Content-Type": "application/json" });
     }
@@ -98,5 +102,7 @@ export async function interceptKiro(
         },
       })
     );
+  } finally {
+    cleanup();
   }
 }

@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { executeUpstreamFetch } from "../src/server/proxy/proxyDispatcher.js";
+import { executeUpstreamFetch, isStaleSocketError } from "../src/server/proxy/proxyDispatcher.js";
+import { resolveUpstreamHeadersTimeoutMs, DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS } from "../src/shared/utils/dnsResolver.js";
 import { isMitmHost } from "../src/mitm/toolsHelper.js";
 
 describe("ProxyDispatcher - DNS Bypass for Intercepted Hosts", () => {
@@ -57,6 +58,64 @@ describe("ProxyDispatcher - DNS Bypass for Intercepted Hosts", () => {
     } catch (err: any) {
       // AbortError or connection error thrown by undici with dispatcher
       assert.ok(err.name === "AbortError" || err.message?.includes("aborted") || err.message?.includes("fetch failed"));
+    }
+  });
+
+  it("does not treat UND_ERR_HEADERS_TIMEOUT as a stale socket or replay it", async () => {
+    const headersTimeoutErr = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("Headers Timeout Error"), {
+        code: "UND_ERR_HEADERS_TIMEOUT",
+      }),
+    });
+    assert.equal(isStaleSocketError(headersTimeoutErr), false);
+
+    const econnresetErr = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("read ECONNRESET"), {
+        code: "ECONNRESET",
+      }),
+    });
+    assert.equal(isStaleSocketError(econnresetErr), true);
+
+    const originalFetch = globalThis.fetch;
+    let attempts = 0;
+    globalThis.fetch = (async () => {
+      attempts++;
+      throw headersTimeoutErr;
+    }) as typeof fetch;
+
+    try {
+      await assert.rejects(
+        () =>
+          executeUpstreamFetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            body: JSON.stringify({ model: "gpt-4o" }),
+          }),
+        (err: any) => err === headersTimeoutErr
+      );
+      assert.equal(attempts, 1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("resolves upstream headersTimeout with 120s default and honors MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS", () => {
+    const prev = process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS;
+    try {
+      delete process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS;
+      assert.equal(DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS, 120_000);
+      assert.equal(resolveUpstreamHeadersTimeoutMs(), 120_000);
+
+      process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS = "45000";
+      assert.equal(resolveUpstreamHeadersTimeoutMs(), 45_000);
+
+      process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS = "0";
+      assert.equal(resolveUpstreamHeadersTimeoutMs(), 0);
+    } finally {
+      if (prev === undefined) {
+        delete process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS;
+      } else {
+        process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS = prev;
+      }
     }
   });
 });
