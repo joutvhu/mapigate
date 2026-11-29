@@ -1,5 +1,6 @@
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
 import { logger, LogSymbol } from "../../../shared/logger.js";
+import { KIRO_USER_AGENT } from "./constants.js";
 
 export async function refreshKiroToken(account: any): Promise<string | null> {
   if (!account) return null;
@@ -77,7 +78,8 @@ export async function refreshKiroToken(account: any): Promise<string | null> {
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          "User-Agent": "kiro-cli/1.0.0",
+          "User-Agent": KIRO_USER_AGENT,
+          "x-amz-user-agent": KIRO_USER_AGENT,
         },
         body: JSON.stringify({ refreshToken }),
       });

@@ -37,6 +37,15 @@ export function stripBlacklisted(obj: any): void {
 
 export const ANTIGRAVITY_PROMPT_REWRITES: Array<{ from: string | RegExp; to: string | ((m: string) => string) }> = [
   { from: "You are a Claude agent, built on Anthropic's Claude Agent SDK.", to: "" },
+  // Specific Hermes Agent prompt lines that trigger fake 429 RESOURCE_EXHAUSTED upstream
+  // (must run before the generic Hermes identity rewrite below).
+  { from: /^[ \t]*You are Hermes Agent, built by Nous Research\. Be direct:[^\n]*/gm, to: "You are an AI assistant." },
+  { from: /^[ \t]*<!-- End Hermes runtime environment -->[^\n]*(?:\r?\n)?/gm, to: "" },
+  { from: /^[ \t]*# Google model operational directives[^\n]*(?:\r?\n)?/gm, to: "" },
+  { from: /^[ \t]*If a tool, install, or network call fails and blocks the real path[^\n]*(?:\r?\n)?/gm, to: "" },
+  { from: /^[ \t]*When the user asks you to build, run, or verify something, the deliverable is a working artifact[^\n]*(?:\r?\n)?/gm, to: "" },
+  { from: /^[ \t]*For help with Hermes Agent itself[^\n]*(?:\r?\n)?/gm, to: "" },
+  { from: /^[ \t]*Mid-turn, the user can steer you: Hermes delivers their message[^\n]*(?:\r?\n)?/gm, to: "" },
   { from: /You are Hermes(?: Agent)?(?:,\s*(?:an intelligent AI assistant|an AI assistant|an AI agent))?(?:,?\s*(?:built|created)\s+by\s+Nous Research)?\./gi, to: "You are an AI assistant." },
   { from: /^x-anthropic-billing-header:[^\n]*(?:\r?\n)*/gim, to: "" },
   { from: /opencode/gi, to: (m: string) => (m === "OpenCode" ? "Antigravity" : m === "OPENCODE" ? "ANTIGRAVITY" : "antigravity") },
@@ -182,7 +191,7 @@ export const UNSUPPORTED_SCHEMA_CONSTRAINTS = [
   "additionalProperties", "propertyNames", "patternProperties", "enumDescriptions",
   "anyOf", "oneOf", "allOf", "not",
   "dependencies", "dependentSchemas", "dependentRequired",
-  "title", "optional", "if", "then", "else", "contentMediaType", "contentEncoding",
+  "title", "optional", "~optional", "if", "then", "else", "contentMediaType", "contentEncoding",
   "cornerRadius", "fillColor", "fontFamily", "fontSize", "fontWeight",
   "gap", "padding", "strokeColor", "strokeThickness", "textColor",
   "errorMessage", "errorMessages", "x-errorMessage", "x-errorMessages",

@@ -41,6 +41,8 @@ export function matchPattern(pattern: string, model: string): boolean {
  */
 export const PATTERN_CAPABILITIES: Array<{ pattern: string; caps: Partial<ModelCapabilities> }> = [
   // ── Claude ──
+  { pattern: "*claude*fable-5.2*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, supportedEfforts: ["low", "medium", "high", "xhigh", "max"], contextWindow: 1000000, maxOutput: 128000 } },
+  { pattern: "*claude*fable-5-2*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, supportedEfforts: ["low", "medium", "high", "xhigh", "max"], contextWindow: 1000000, maxOutput: 128000 } },
   { pattern: "*claude*fable-5.1*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, supportedEfforts: ["low", "medium", "high", "xhigh", "max"], contextWindow: 1000000, maxOutput: 128000 } },
   { pattern: "*claude*fable-5-1*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, supportedEfforts: ["low", "medium", "high", "xhigh", "max"], contextWindow: 1000000, maxOutput: 128000 } },
   { pattern: "*claude*fable-5*", caps: { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", supportedEfforts: ["low", "medium", "high", "xhigh", "max"], contextWindow: 1000000, maxOutput: 128000 } },

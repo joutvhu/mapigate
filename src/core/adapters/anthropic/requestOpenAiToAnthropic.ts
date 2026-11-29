@@ -8,7 +8,7 @@ import { normalizeToolParameters } from "../helpers/toolSchemaNormalize.js";
 import { convertOpenAiContentToAnthropic } from "./imageUtils.js";
 import { getCapabilitiesForModel } from "../../capabilities/index.js";
 import { getSupportedEffortsForTarget, resolveEffortForTarget } from "../../thinking/effortResolver.js";
-import { extractPlainTextContent } from "../../../shared/utils/extractText.js";
+import { extractPlainTextContent, stripAnthropicBillingHeader } from "../../../shared/utils/extractText.js";
 
 export const DEFAULT_MAX_TOKENS = 64000;
 export const DEFAULT_MIN_TOKENS = 32000;
@@ -66,8 +66,17 @@ export function translateOpenAiToAnthropic(
   if (Array.isArray(openAiBody.messages)) {
     for (const msg of openAiBody.messages) {
       if (msg.role === "system" || msg.role === "developer") {
-        const sysText = extractPlainTextContent(msg.content);
-        if (sysText) {
+        const sysText = Array.isArray(msg.content)
+          ? msg.content
+              .map((part: any) =>
+                typeof part === "string"
+                  ? stripAnthropicBillingHeader(part)
+                  : stripAnthropicBillingHeader(extractPlainTextContent(part))
+              )
+              .filter((t: string) => t.trim().length > 0)
+              .join("\n")
+          : stripAnthropicBillingHeader(extractPlainTextContent(msg.content));
+        if (sysText.trim()) {
           systemPrompt = systemPrompt ? `${systemPrompt}\n${sysText}` : sysText;
         }
         if (msg.cache_control) {
@@ -91,7 +100,7 @@ export function translateOpenAiToAnthropic(
           type: "tool_result",
           tool_use_id: msg.tool_call_id,
           content: toolContent,
-          is_error: Boolean(msg.is_error),
+          is_error: Boolean(msg.is_error || msg.status === "error"),
         };
 
         const lastMsg = anthropicMessages[anthropicMessages.length - 1];

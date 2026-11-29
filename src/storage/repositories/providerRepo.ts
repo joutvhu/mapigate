@@ -528,6 +528,26 @@ export class ProviderRepository {
     });
   }
 
+  public static hasActiveAccount(providerId: string): boolean {
+    const db = getDatabase();
+    const reg = getRegistryProvider(providerId);
+    const targetProviderId = reg?.id || providerId;
+    const isNoKey =
+      Boolean(reg?.noAuth) ||
+      reg?.requiresApiKey === false ||
+      reg?.authType === "none" ||
+      targetProviderId === "opencode" ||
+      targetProviderId === "oc";
+    if (isNoKey) return true;
+
+    const row = db.get<{ found: number }>(
+      "SELECT 1 AS found FROM provider_accounts WHERE (provider_id = ? OR provider_id = ?) AND is_active = 1 AND (COALESCE(api_key_encrypted, '') != '' OR COALESCE(provider_specific_data, '') != '') LIMIT 1",
+      providerId,
+      targetProviderId
+    );
+    return Boolean(row?.found);
+  }
+
   public static getAccountsByProvider(providerId: string): (ProviderAccount & { rawApiKey: string })[] {
     const db = getDatabase();
     const reg = getRegistryProvider(providerId);

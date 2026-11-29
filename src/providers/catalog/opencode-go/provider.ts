@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { OpenAiCompatibleProvider } from "../../core/base/openAiProvider.js";
-import type { ModelCallResult, ProviderRequestContext } from "../../core/types.js";
+import type { ModelCallResult, ProviderProbeContext, ProviderProbeResult, ProviderRequestContext } from "../../core/types.js";
 import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
 import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
 import { extractSessionId } from "../../../server/proxy/executorHelpers.js";
@@ -148,6 +148,21 @@ export class OpencodeGoProvider extends OpenAiCompatibleProvider {
       }
     }
     return headers;
+  }
+
+  public override async probeModels(context: ProviderProbeContext): Promise<ProviderProbeResult | null> {
+    const token = (context.apiKey || context.account?.rawApiKey || "").trim();
+    if (!token) {
+      return await super.probeModels(context);
+    }
+    const sessionId = `validate-${crypto.createHash("sha256").update(token).digest("hex").slice(0, 16)}`;
+    return await super.probeModels({
+      ...context,
+      customHeaders: {
+        ...(context.customHeaders || {}),
+        "x-opencode-session": sessionId,
+      },
+    });
   }
 }
 

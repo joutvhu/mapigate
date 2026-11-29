@@ -2,6 +2,7 @@ import type { ProviderRegistryItem } from "../../core/types.js";
 import { models } from "./models.js";
 
 export const metadata: ProviderRegistryItem = {
+  quotaOrder: ["Session (5h)", "Weekly (7d)", "Monthly"],
   id: "cline",
   name: "Cline",
   alias: "cl",

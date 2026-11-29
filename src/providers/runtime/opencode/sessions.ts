@@ -95,6 +95,20 @@ export function clearStableSessions(): void {
   stableOpencodeSessions.clear();
 }
 
+export function forgetOpencodeSession(sessionId?: string | null): boolean {
+  if (!sessionId) return false;
+  let removed = false;
+  for (const store of [stableOpencodeSessions, translatedOpencodeSessions]) {
+    for (const [key, entry] of store.entries()) {
+      if (entry.sessionId === sessionId) {
+        store.delete(key);
+        removed = true;
+      }
+    }
+  }
+  return removed;
+}
+
 function lastUserText(body: any): string {
   try {
     if (!body || typeof body !== "object") return "";

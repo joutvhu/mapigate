@@ -1,9 +1,10 @@
 import type { RawProviderQuotaResult, RawQuotaBucket } from "../../../core/usage/types.js";
 import { parseResetTime } from "../../../core/usage/utils.js";
+import { resolveClaudeCliVersion } from "./stainlessHeaders.js";
 
 export const CLAUDE_OAUTH_USAGE_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1";
 export const CLAUDE_API_VERSION = "2023-06-01";
-export const CLAUDE_USER_AGENT = "claude-cli/1.0.0 (external, cli)";
+export const CLAUDE_USER_AGENT = `claude-cli/${resolveClaudeCliVersion()} (external, cli)`;
 
 export const CLAUDE_REFRESH_INTERVAL_MS = 600_000;
 export const OAUTH_429_COOLDOWN_MS = 180_000;

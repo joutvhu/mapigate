@@ -1,5 +1,6 @@
 import { convertAnthropicImageToOpenAi } from "./imageUtils.js";
 import { repairPartialToolResponses } from "../helpers/toolResponseRepair.js";
+import { stripAnthropicBillingHeader } from "../../../shared/utils/extractText.js";
 
 export interface AnthropicToOpenAiOptions {
   preserveCacheControl?: boolean;
@@ -45,16 +46,23 @@ export function translateAnthropicToOpenAi(
       anthropicBody.system.some((s: any) => s?.cache_control)
     ) {
       const systemParts: any[] = [];
+      let pendingCacheControl: any = undefined;
       for (const s of anthropicBody.system) {
-        const text = s?.text || "";
-        if (text) {
+        const text = stripAnthropicBillingHeader(s?.text || "");
+        if (text.trim()) {
+          const cacheControl = s.cache_control || pendingCacheControl;
+          pendingCacheControl = undefined;
           systemParts.push({
             type: "text",
             text,
-            ...(s.cache_control ? { cache_control: s.cache_control } : {}),
+            ...(cacheControl ? { cache_control: cacheControl } : {}),
           });
-        } else if (s?.cache_control && systemParts.length > 0) {
-          systemParts[systemParts.length - 1].cache_control = s.cache_control;
+        } else if (s?.cache_control) {
+          if (systemParts.length > 0) {
+            systemParts[systemParts.length - 1].cache_control = s.cache_control;
+          } else {
+            pendingCacheControl = s.cache_control;
+          }
         }
       }
       if (systemParts.length > 0) {
@@ -68,11 +76,14 @@ export function translateAnthropicToOpenAi(
     } else {
       const sysContent =
         typeof anthropicBody.system === "string"
-          ? anthropicBody.system
+          ? stripAnthropicBillingHeader(anthropicBody.system)
           : Array.isArray(anthropicBody.system)
-          ? anthropicBody.system.map((s: any) => s.text || "").join("\n")
+          ? anthropicBody.system
+              .map((s: any) => stripAnthropicBillingHeader(s.text || ""))
+              .filter((t: string) => t.trim().length > 0)
+              .join("\n")
           : "";
-      if (sysContent) {
+      if (sysContent.trim()) {
         messages.push({ role: "system", content: sysContent });
       }
     }

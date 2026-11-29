@@ -55,6 +55,8 @@ export interface AnthropicToOpenAiStreamState {
   promptTokens?: number;
   cachedTokens?: number;
   cacheCreationTokens?: number;
+  sawMessageStartCache?: boolean;
+  hasMeasuredPromptTokens?: boolean;
   toolRescuer?: StreamToolCallRescuer;
 }
 

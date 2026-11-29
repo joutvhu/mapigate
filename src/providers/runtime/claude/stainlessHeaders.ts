@@ -4,6 +4,16 @@
  * browser-safe and falling back to realistic defaults instead of exposing exotic host strings.
  */
 
+export const DEFAULT_CLAUDE_CLI_VERSION = "2.1.322";
+
+export function resolveClaudeCliVersion(): string {
+  if (typeof process !== "undefined") {
+    const raw = process.env?.MAPIGATE_CLAUDE_CLI_VERSION?.trim();
+    if (raw && /^\d+\.\d+\.\d+$/.test(raw)) return raw;
+  }
+  return DEFAULT_CLAUDE_CLI_VERSION;
+}
+
 export function resolveStainlessOs(): string {
   if (typeof process === "undefined" || !process.platform) return "MacOS";
   const p = process.platform.toLowerCase();

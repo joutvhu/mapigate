@@ -1,21 +1,29 @@
 import { OpenAiCompatibleProvider } from "../../core/base/openAiProvider.js";
-import { extractTokenFromAccount } from "../../core/base/baseProvider.js";
+import {
+  extractTokenFromAccount,
+  mergeHeadersCaseInsensitive,
+  probeFetch,
+  unpackRawToken,
+} from "../../core/base/baseProvider.js";
 import type { ProviderRequestContext, ProviderProbeContext, ProviderProbeResult } from "../../core/types.js";
+import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
 import { metadata } from "./metadata.js";
+import { getClineUsage, getClineAccessToken } from "./quota.js";
 
-export function getClineAccessToken(token: string): string {
-  if (typeof token !== "string") return "";
-  const trimmed = token.trim();
-  if (!trimmed) return "";
-  if (trimmed.toLowerCase().startsWith("workos:")) return trimmed;
-  const isWorkOsJwt = /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/.test(trimmed);
-  return isWorkOsJwt ? `workos:${trimmed}` : trimmed;
-}
+export { getClineAccessToken };
 
 export class ClineProvider extends OpenAiCompatibleProvider {
   public override readonly id = metadata.id;
   public override readonly name = metadata.name;
   public override readonly defaultFormat = metadata.format || "openai";
+
+  public override supportsQuota(): boolean {
+    return true;
+  }
+
+  public async fetchQuota(context: ProviderUsageContext): Promise<RawProviderQuotaResult> {
+    return await getClineUsage(context.account.rawApiKey, { proxyUrl: context.proxyUrl });
+  }
 
   public override async buildHeaders(context: ProviderRequestContext): Promise<Record<string, string>> {
     const headers = await super.buildHeaders(context);
@@ -32,13 +40,9 @@ export class ClineProvider extends OpenAiCompatibleProvider {
   }
 
   public override async probeModels(context: ProviderProbeContext): Promise<ProviderProbeResult | null> {
-    let token = (context.apiKey || context.account?.rawApiKey || "").trim();
-    if (token.startsWith("{") && token.endsWith("}")) {
-      try {
-        const parsed = JSON.parse(token);
-        token = parsed.accessToken || parsed.access_token || parsed.token || parsed.apiKey || token;
-      } catch {}
-    }
+    const token = context.apiKey
+      ? unpackRawToken(context.apiKey)
+      : extractTokenFromAccount(context.account);
 
     if (!token) {
       return {
@@ -51,16 +55,18 @@ export class ClineProvider extends OpenAiCompatibleProvider {
     const timeoutMs = context.timeoutMs || 8000;
     const url = "https://api.cline.bot/api/v1/users/me";
 
-    const reqHeaders: Record<string, string> = {
-      Authorization: `Bearer ${accessToken}`,
-      "HTTP-Referer": "https://cline.bot",
-      "X-Title": "Cline",
-      Accept: "application/json",
-      ...(context.customHeaders || {}),
-    };
+    const reqHeaders = mergeHeadersCaseInsensitive(
+      {
+        Authorization: `Bearer ${accessToken}`,
+        "HTTP-Referer": "https://cline.bot",
+        "X-Title": "Cline",
+        Accept: "application/json",
+      },
+      context.customHeaders
+    );
 
     try {
-      const res = await fetch(url, {
+      const res = await probeFetch(url, {
         method: "GET",
         headers: reqHeaders,
         signal: AbortSignal.timeout(timeoutMs),

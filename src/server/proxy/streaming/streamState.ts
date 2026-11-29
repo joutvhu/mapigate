@@ -1,4 +1,8 @@
 import type { LogToolSnippet } from "../../../shared/types/index.js";
+import {
+  extractOpenAiContentText,
+  extractMistralThinkingFromContent,
+} from "../../../shared/utils/extractText.js";
 
 export interface StreamTrackingState {
   promptTokens: number;
@@ -6,6 +10,8 @@ export interface StreamTrackingState {
   cachedTokens: number;
   cacheCreationTokens: number;
   reasoningTokens: number;
+  sawMessageStartCache?: boolean;
+  hasMeasuredPromptTokens?: boolean;
   ttftMs?: number;
   capturedResponseText: string;
   capturedReasoningText: string;
@@ -61,11 +67,39 @@ export function extractTokensFromChunk(chunk: any, state: StreamTrackingState): 
     state.promptTokens = baseInput + cacheRead + cacheCreation;
     if (cacheRead) state.cachedTokens = cacheRead;
     if (cacheCreation) state.cacheCreationTokens = cacheCreation;
+    state.hasMeasuredPromptTokens = u.input_tokens != null;
+    state.sawMessageStartCache = cacheRead > 0 || cacheCreation > 0;
   } else if (chunk.type === "message_delta" && chunk.usage) {
-    if (chunk.usage.output_tokens) state.completionTokens = chunk.usage.output_tokens;
+    const u = chunk.usage;
+    if (u.output_tokens != null) state.completionTokens = Number(u.output_tokens) || 0;
+    const deltaHasCache =
+      u.cache_read_input_tokens != null || u.cache_creation_input_tokens != null;
+    if (u.cache_read_input_tokens != null) {
+      state.cachedTokens = Number(u.cache_read_input_tokens) || 0;
+    }
+    if (u.cache_creation_input_tokens != null) {
+      state.cacheCreationTokens = Number(u.cache_creation_input_tokens) || 0;
+    }
+    const recomputedInput =
+      u.input_tokens != null
+        ? (Number(u.input_tokens) || 0) + state.cachedTokens + state.cacheCreationTokens
+        : null;
+    if (
+      recomputedInput !== null &&
+      (!state.hasMeasuredPromptTokens ||
+        (deltaHasCache && !state.sawMessageStartCache) ||
+        (deltaHasCache && recomputedInput > state.promptTokens))
+    ) {
+      state.promptTokens = recomputedInput;
+      state.hasMeasuredPromptTokens = true;
+    }
   }
 
-  const deltaText = chunk.choices?.[0]?.delta?.content || chunk.delta?.text || "";
+  const rawDeltaContent = chunk.choices?.[0]?.delta?.content;
+  const deltaText =
+    rawDeltaContent !== undefined
+      ? extractOpenAiContentText(rawDeltaContent)
+      : chunk.delta?.text || "";
   if (typeof deltaText === "string" && deltaText) {
     if (state.capturedResponseText.length < 4000) {
       state.capturedResponseText += deltaText;
@@ -76,6 +110,7 @@ export function extractTokensFromChunk(chunk: any, state: StreamTrackingState): 
     chunk.choices?.[0]?.delta?.reasoning_content ||
     chunk.choices?.[0]?.delta?.reasoning ||
     chunk.choices?.[0]?.delta?.thought ||
+    (Array.isArray(rawDeltaContent) ? extractMistralThinkingFromContent(rawDeltaContent) : "") ||
     (chunk.delta?.type === "thinking_delta" ? chunk.delta.thinking : "") ||
     (chunk.content_block?.type === "thinking" ? chunk.content_block.thinking : "") ||
     "";

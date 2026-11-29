@@ -415,6 +415,22 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
           upstreamRes = await executeUpstreamFetch(upstreamUrl, fetchOptions, effectiveProxy);
         }
       }
+
+      if (
+        !upstreamRes.ok &&
+        (upstreamRes.status === 403 || upstreamRes.status === 429) &&
+        provider.handleUpstreamError &&
+        !abortController.signal.aborted
+      ) {
+        for (let retry = 0; retry < 2 && !upstreamRes.ok && !abortController.signal.aborted; retry++) {
+          const errPreview = await upstreamRes.clone().text().catch(() => "");
+          const shouldRetry = await provider.handleUpstreamError(context, upstreamRes.status, errPreview);
+          if (!shouldRetry || abortController.signal.aborted) break;
+          await upstreamRes.body?.cancel().catch(() => {});
+          fetchOptions.headers = await provider.buildHeaders(context);
+          upstreamRes = await executeUpstreamFetch(upstreamUrl, fetchOptions, effectiveProxy);
+        }
+      }
     } catch (fetchErr: any) {
       if (timeoutSignal.aborted) {
         cb.releaseProbe();

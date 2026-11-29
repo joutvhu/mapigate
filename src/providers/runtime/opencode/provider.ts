@@ -3,6 +3,7 @@ import type { ModelCallResult, ProviderRequestContext, ProviderProbeContext, Pro
 import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor.js";
 import { buildResponsesRequestPayload } from "../../core/base/responsesPayloadBuilder.js";
 import { executeResponsesUpstream } from "../../core/base/responsesExecution.js";
+import { extractSessionId } from "../../../server/proxy/executorHelpers.js";
 import {
   OPENCODE_UA,
   OPENCODE_CLIENT,
@@ -11,7 +12,7 @@ import {
   isMessagesModel,
   isResponsesModel,
 } from "./types.js";
-import { getStableSessionId } from "./sessions.js";
+import { getStableSessionId, forgetOpencodeSession } from "./sessions.js";
 import { applyFingerprintTools, restoreToolNames } from "./tools.js";
 
 export function buildOpenCodeUrl(modelId?: string, baseUrl: string = OPENCODE_BASE_URL): string {
@@ -38,11 +39,14 @@ export function buildOpenCodeHeaders(
     /opencode\/latest\/\d+\.\d+\.\d+/i.test(downstreamUa) ||
     /opencode\/(?:[2-9]|\d{2,})\.\d+/i.test(downstreamUa);
 
+  const incomingSession = lower["x-opencode-session"];
+  const normalizedExplicit =
+    sessionId && OPENCODE_SESSION_RE.test(sessionId.trim()) ? sessionId.trim() : "";
   const session =
-    sessionId ||
-    (lower["x-opencode-session"] && OPENCODE_SESSION_RE.test(lower["x-opencode-session"])
-      ? lower["x-opencode-session"]
-      : getStableSessionId("default"));
+    normalizedExplicit ||
+    (incomingSession && OPENCODE_SESSION_RE.test(incomingSession.trim())
+      ? incomingSession.trim()
+      : getStableSessionId(sessionId || "default"));
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -64,6 +68,24 @@ export function buildOpenCodeHeaders(
   return headers;
 }
 
+const OPENCODE_OVERLOAD_RE = /overloaded/i;
+const OPENCODE_SESSION_REJECT_RE = /(limit|quota|too many requests|session|forbidden)/i;
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export class OpenCodeProvider extends BaseProvider {
   public readonly id = "opencode";
   public readonly name = "OpenCode Free";
@@ -71,6 +93,7 @@ export class OpenCodeProvider extends BaseProvider {
   public override readonly requiresAccount = false;
 
   private toolMaps = new WeakMap<object, Map<string, string>>();
+  private sentSessions = new WeakMap<object, string>();
 
   public override resolveTargetFormat(targetModel: string, _clientFormat: string): string | undefined {
     const modelId = targetModel || "";
@@ -83,8 +106,43 @@ export class OpenCodeProvider extends BaseProvider {
     return isResponsesModel(this.resolveUpstreamModelId(context));
   }
 
+  public async handleUpstreamError(
+    context: ProviderRequestContext,
+    status: number,
+    errorText: string
+  ): Promise<boolean> {
+    if (context.abortController?.signal.aborted) return false;
+    if (status !== 403 && status !== 429) return false;
+
+    const sentSid = this.sentSessions.get(context.req || context);
+    const isOverload = status === 429 && OPENCODE_OVERLOAD_RE.test(errorText);
+
+    if (isOverload) {
+      await sleepAbortable(800 + Math.floor(Math.random() * 400), context.abortController?.signal);
+      return !context.abortController?.signal.aborted;
+    }
+
+    if (status === 403 || OPENCODE_SESSION_REJECT_RE.test(errorText)) {
+      if (sentSid) forgetOpencodeSession(sentSid);
+      return !context.abortController?.signal.aborted;
+    }
+
+    return false;
+  }
+
   public async execute(context: ProviderRequestContext): Promise<ModelCallResult> {
-    return await executeResponsesUpstream(context, this);
+    const maxAttempts = 3;
+    let res: ModelCallResult = { ok: false, status: 500, error: "OpenCode execution failed" };
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      res = await executeResponsesUpstream(context, this);
+      if (res.ok || context.abortController?.signal.aborted) return res;
+      if (res.status !== 403 && res.status !== 429) return res;
+
+      const errText = res.error || res.text || "";
+      const shouldRetry = await this.handleUpstreamError(context, res.status, errText);
+      if (!shouldRetry) return res;
+    }
+    return res;
   }
 
   public override buildUrl(context: ProviderRequestContext): string {
@@ -94,13 +152,19 @@ export class OpenCodeProvider extends BaseProvider {
   public override async buildHeaders(context: ProviderRequestContext): Promise<Record<string, string>> {
     const url = this.buildUrl(context);
     const isStreaming = Boolean(context.body?.stream) && !context.isPanel;
+    const rawHeaders = (context.req?.headers || {}) as Record<string, string>;
+    const identitySeed = context.req
+      ? extractSessionId(context.req, context.body)
+      : context.requestId || context.clientTool || context.account?.id || "default";
+    const sessionKey = `${context.clientTool || "generic"}:${identitySeed}`;
     const headers = buildOpenCodeHeaders(
-      context.req.headers as Record<string, string>,
-      context.account?.id,
+      rawHeaders,
+      sessionKey,
       undefined,
       url,
       isStreaming
     );
+    this.sentSessions.set(context.req || context, headers["x-opencode-session"]);
     this.applyAnthropicClientHeaders(headers, context);
     return headers;
   }

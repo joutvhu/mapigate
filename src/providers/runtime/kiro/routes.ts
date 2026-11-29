@@ -13,6 +13,7 @@ import type {
 } from "../../core/oauthTypes.js";
 import { importExternalIdpAccount } from "./externalIdp.js";
 import { requestKiroDeviceCode, pollKiroDeviceToken } from "./deviceFlow.js";
+import { KIRO_USER_AGENT } from "./constants.js";
 
 export function scanAwsSsoCache(): IdeAutoImportResult {
   const cachePath = path.join(os.homedir(), ".aws", "sso", "cache");
@@ -323,7 +324,8 @@ export const kiroOAuthHandler: ProviderOAuthHandler = {
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          "User-Agent": "kiro-cli/1.0.0",
+          "User-Agent": KIRO_USER_AGENT,
+          "x-amz-user-agent": KIRO_USER_AGENT,
         },
         body: JSON.stringify({
           refreshToken,

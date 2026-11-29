@@ -34,12 +34,14 @@ export function anthropicChunkToOpenAiEvent(
   if (event.type === "message_start") {
     const message = event.message;
     if (message?.usage) {
-      streamState.promptTokens =
-        (message.usage.input_tokens || 0) +
-        (message.usage.cache_creation_input_tokens || 0) +
-        (message.usage.cache_read_input_tokens || 0);
-      streamState.cachedTokens = message.usage.cache_read_input_tokens || 0;
-      streamState.cacheCreationTokens = message.usage.cache_creation_input_tokens || 0;
+      const u = message.usage;
+      const cacheRead = Number(u.cache_read_input_tokens) || 0;
+      const cacheCreation = Number(u.cache_creation_input_tokens) || 0;
+      streamState.promptTokens = (Number(u.input_tokens) || 0) + cacheCreation + cacheRead;
+      streamState.cachedTokens = cacheRead;
+      streamState.cacheCreationTokens = cacheCreation;
+      streamState.hasMeasuredPromptTokens = u.input_tokens != null;
+      streamState.sawMessageStartCache = cacheRead > 0 || cacheCreation > 0;
     }
     if (message?.role) {
       // Can emit empty role: assistant chunk if desired
@@ -234,6 +236,33 @@ export function anthropicChunkToOpenAiEvent(
     else if (stopReason === "max_tokens") finishReason = "length";
     else if (stopReason === "tool_use") finishReason = "tool_calls";
     else if (stopReason) finishReason = stopReason;
+
+    if (event.usage) {
+      const u = event.usage;
+      const deltaHasCache =
+        u.cache_read_input_tokens != null || u.cache_creation_input_tokens != null;
+      if (u.cache_read_input_tokens != null) {
+        streamState.cachedTokens = Number(u.cache_read_input_tokens) || 0;
+      }
+      if (u.cache_creation_input_tokens != null) {
+        streamState.cacheCreationTokens = Number(u.cache_creation_input_tokens) || 0;
+      }
+      const recomputedInput =
+        u.input_tokens != null
+          ? (Number(u.input_tokens) || 0) +
+            (streamState.cachedTokens || 0) +
+            (streamState.cacheCreationTokens || 0)
+          : null;
+      if (
+        recomputedInput !== null &&
+        (!streamState.hasMeasuredPromptTokens ||
+          (deltaHasCache && !streamState.sawMessageStartCache) ||
+          (deltaHasCache && recomputedInput > (streamState.promptTokens || 0)))
+      ) {
+        streamState.promptTokens = recomputedInput;
+        streamState.hasMeasuredPromptTokens = true;
+      }
+    }
 
     const completionTokens = event.usage?.output_tokens || 0;
     const promptTokens = streamState.promptTokens || 0;

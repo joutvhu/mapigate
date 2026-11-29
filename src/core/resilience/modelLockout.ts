@@ -20,13 +20,19 @@ const MAX_LOCKOUT_MS = 3_600_000; // 1 hour ceiling
  * (e.g. 404 model not found, context length exceeded, or model capacity 529) rather than
  * a provider outage or general rate limit.
  */
-export function isModelScopedError(status: number, errorText?: string): boolean {
+export function isModelScopedError(status: number, errorText?: string, providerId?: string): boolean {
   if (status === 404 || status === 529) {
     return true;
   }
 
   const lower = (errorText || "").toLowerCase();
   if (!lower) return false;
+
+  // NVIDIA NIM returns 400 with "degraded" when a specific model cluster is unhealthy.
+  // Lock only that model rather than blacklisting the API key.
+  if (providerId === "nvidia" && lower.includes("degraded")) {
+    return true;
+  }
 
   return (
     lower.includes("context_length_exceeded") ||

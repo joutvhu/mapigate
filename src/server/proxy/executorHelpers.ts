@@ -204,30 +204,57 @@ export function resolveTargetModelAndProvider(modelStr: string): {
   }
   if (!providerId) {
     const activeProviders = ProviderRepository.getAllProviders().filter((p) => p.isActive);
-    const targetLower = targetModel.toLowerCase();
-
-    // 1. Try finding an active provider that explicitly lists this model in provider.models
-    const exactMatch = activeProviders.find((p) =>
-      Array.isArray(p.models) && p.models.some((m) => m.toLowerCase() === targetLower)
+    const hasUsableAccount = (p: (typeof activeProviders)[number]): boolean => {
+      const reg = getRegistryProvider(p.id);
+      if (
+        reg?.isLocal ||
+        reg?.noAuth ||
+        reg?.requiresApiKey === false ||
+        reg?.authType === "none" ||
+        p.id === "opencode" ||
+        p.id === "oc"
+      ) {
+        return true;
+      }
+      if (p.customHeaders && Object.keys(p.customHeaders).length > 0) {
+        return true;
+      }
+      try {
+        return ProviderRepository.hasActiveAccount(p.id);
+      } catch {
+        return false;
+      }
+    };
+    const credentialedProviders = activeProviders.filter((p) => hasUsableAccount(p));
+    const uncredentialedProviders = activeProviders.filter(
+      (p) => !credentialedProviders.includes(p)
     );
-    if (exactMatch) {
-      providerId = exactMatch.id;
-    } else {
-      const targetCompareKey = normalizeModelCompareKey(targetLower);
-      const normalizedMatch = activeProviders.find((p) =>
-        Array.isArray(p.models) && p.models.some((m) => normalizeModelCompareKey(m) === targetCompareKey)
+    const targetLower = targetModel.toLowerCase();
+    const targetCompareKey = normalizeModelCompareKey(targetLower);
+
+    const resolveFromPool = (pool: typeof activeProviders): { id: string; canonical?: string } | null => {
+      if (pool.length === 0) return null;
+
+      // 1. Exact model list match
+      const exactMatch = pool.find(
+        (p) => Array.isArray(p.models) && p.models.some((m) => m.toLowerCase() === targetLower)
+      );
+      if (exactMatch) return { id: exactMatch.id };
+
+      // 2. Dot/dash normalized match
+      const normalizedMatch = pool.find(
+        (p) =>
+          Array.isArray(p.models) &&
+          p.models.some((m) => normalizeModelCompareKey(m) === targetCompareKey)
       );
       if (normalizedMatch) {
-        providerId = normalizedMatch.id;
-        const canonical = normalizedMatch.models?.find((m) => normalizeModelCompareKey(m) === targetCompareKey);
-        if (canonical) {
-          targetModel = canonical;
-        }
+        const canonical = normalizedMatch.models?.find(
+          (m) => normalizeModelCompareKey(m) === targetCompareKey
+        );
+        return { id: normalizedMatch.id, canonical };
       }
-    }
 
-    // 2. Try matching by well-known model prefix patterns to active providers
-    if (!providerId) {
+      // 3. Well-known model prefix match
       const isClaude = targetLower.startsWith("claude");
       const isOpenAi =
         targetLower.startsWith("gpt-") ||
@@ -241,24 +268,39 @@ export function resolveTargetModelAndProvider(modelStr: string): {
       const isGrok = targetLower.startsWith("grok");
       const isQwen = targetLower.startsWith("qwen");
 
+      let prefixMatch: (typeof pool)[number] | undefined;
       if (isClaude) {
-        providerId = activeProviders.find((p) => p.id === "claude" || p.id === "anthropic" || p.format === "claude")?.id;
+        prefixMatch = pool.find(
+          (p) => p.id === "claude" || p.id === "anthropic" || p.id === "bedrock"
+        );
       } else if (isOpenAi) {
-        providerId = activeProviders.find((p) => p.id === "openai" || p.id === "codex")?.id;
+        prefixMatch = pool.find((p) => p.id === "openai" || p.id === "codex");
       } else if (isGemini) {
-        providerId = activeProviders.find((p) => p.id === "gemini" || p.id === "gemini-cli" || p.id === "antigravity")?.id;
+        prefixMatch = pool.find(
+          (p) => p.id === "gemini" || p.id === "gemini-cli" || p.id === "antigravity"
+        );
       } else if (isDeepseek) {
-        providerId = activeProviders.find((p) => p.id === "deepseek")?.id;
+        prefixMatch = pool.find((p) => p.id === "deepseek");
       } else if (isGrok) {
-        providerId = activeProviders.find((p) => p.id === "grok" || p.id === "grok-cli")?.id;
+        prefixMatch = pool.find((p) => p.id === "grok" || p.id === "grok-cli");
       } else if (isQwen) {
-        providerId = activeProviders.find((p) => p.id === "alibaba" || p.id === "dashscope")?.id;
+        prefixMatch = pool.find((p) => p.id === "alibaba" || p.id === "dashscope");
       }
+
+      return prefixMatch ? { id: prefixMatch.id } : null;
+    };
+
+    // Run all 3 resolution stages on credentialed providers first so bare model IDs
+    // (e.g. `claude-sonnet-5-5`) don't match an unconfigured seeded provider (`claude` with 0 accounts).
+    const match = resolveFromPool(credentialedProviders) || resolveFromPool(uncredentialedProviders);
+    if (match) {
+      providerId = match.id;
+      if (match.canonical) targetModel = match.canonical;
     }
 
-    // 3. Fallback to first active provider
+    // 4. Fallback to first active provider (preferring one with credentials)
     if (!providerId) {
-      providerId = activeProviders[0]?.id;
+      providerId = credentialedProviders[0]?.id || activeProviders[0]?.id;
     }
   }
 

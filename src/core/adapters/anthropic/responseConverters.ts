@@ -1,4 +1,8 @@
 import { safeguardResultsFor } from "./types.js";
+import {
+  extractOpenAiContentText,
+  extractMistralThinkingFromContent,
+} from "../../../shared/utils/extractText.js";
 
 /**
  * Convert OpenAI non-streaming chat completion to Anthropic Message response
@@ -13,12 +17,17 @@ export function openAiResponseToAnthropic(
   const message = choice?.message || {};
   const contentBlocks: any[] = [];
 
-  const reasoning = message.reasoning_content || message.reasoning || message.thought;
+  const reasoning =
+    message.reasoning_content ||
+    message.reasoning ||
+    message.thought ||
+    extractMistralThinkingFromContent(message.content);
   if (reasoning) {
     contentBlocks.push({ type: "thinking", thinking: reasoning });
   }
-  if (message.content) {
-    contentBlocks.push({ type: "text", text: message.content });
+  const textContent = extractOpenAiContentText(message.content);
+  if (textContent) {
+    contentBlocks.push({ type: "text", text: textContent });
   }
   if (Array.isArray(message.tool_calls)) {
     for (const tc of message.tool_calls) {

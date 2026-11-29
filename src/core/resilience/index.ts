@@ -120,8 +120,8 @@ export function recordResilienceFailure(opts: ResilienceFailureOptions): Resilie
     infrastructure = true;
   }
 
-  // 2. Layer 3: Model Lockout (404, context length exceeded, 529 model overload)
-  if (accountId && model && isModelScopedError(status, errorText)) {
+  // 2. Layer 3: Model Lockout (404, context length exceeded, 529 model overload, nvidia degraded)
+  if (accountId && model && isModelScopedError(status, errorText, providerId)) {
     cooldownMs = modelLockoutManager.lockModel(providerId, accountId, model, errorText);
     modelLocked = true;
   }

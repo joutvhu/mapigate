@@ -6,6 +6,13 @@ export function convertOpenAiContentToAnthropic(content: any): any {
   if (!Array.isArray(content)) return content;
 
   return content.map((item: any) => {
+    if (item?.type === "tool_result") {
+      const { status, ...rest } = item;
+      return {
+        ...rest,
+        is_error: Boolean(item.is_error || status === "error"),
+      };
+    }
     if (item?.type === "image_url" && item.image_url?.url) {
       const url = String(item.image_url.url);
       const match = url.match(/^data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+);base64,(.+)$/s);

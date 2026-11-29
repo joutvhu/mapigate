@@ -23,6 +23,8 @@ export const UsageChart: React.FC<UsageChartProps> = ({ data, period, loading })
     if (metric === "cost") {
       return `$${val >= 10 ? val.toFixed(0) : val.toFixed(2)}`;
     }
+    if (val >= 1_000_000_000_000) return `${(val / 1_000_000_000_000).toFixed(1)}T`;
+    if (val >= 1_000_000_000) return `${(val / 1_000_000_000).toFixed(1)}B`;
     if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`;
     if (val >= 1_000) return `${(val / 1_000).toFixed(0)}k`;
     return String(val);

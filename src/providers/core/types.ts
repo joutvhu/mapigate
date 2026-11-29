@@ -198,6 +198,7 @@ export interface IProvider {
   transformResponseBody?(body: any, context: ProviderRequestContext): any;
 
   handleAuthRefresh?(context: ProviderRequestContext, status: number): Promise<boolean>;
+  handleUpstreamError?(context: ProviderRequestContext, status: number, errorText: string): Promise<boolean>;
   isRateLimitOrQuotaError?(status: number, errorText?: string): boolean;
 
   supportsQuota(): boolean;

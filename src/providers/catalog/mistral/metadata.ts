@@ -56,10 +56,16 @@ export const metadata: ProviderRegistryItem = {
       "contextLength": 256000
     },
     {
-      "id": "mistral-large-latest",
-      "name": "Mistral Large 3",
+      "id": "mistral-large-4",
+      "name": "Mistral Large 4",
       "isDefault": false,
-      "contextLength": 128000
+      "contextLength": 1048576
+    },
+    {
+      "id": "mistral-large-latest",
+      "name": "Mistral Large Latest",
+      "isDefault": false,
+      "contextLength": 1048576
     },
     {
       "id": "mistral-small-latest",

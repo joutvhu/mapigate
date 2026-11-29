@@ -9,6 +9,7 @@ import {
   mergeAnthropicBeta,
 } from "../src/server/proxy/chatProxy.js";
 import { metadata as claudeMetadata } from "../src/providers/runtime/claude/metadata.js";
+import { resolveClaudeCliVersion } from "../src/providers/runtime/claude/stainlessHeaders.js";
 import { ClaudeProvider } from "../src/providers/runtime/claude/provider.js";
 import type { ModelMappingRule } from "../src/shared/types/index.js";
 import type { Request } from "express";
@@ -147,7 +148,7 @@ test("Claude Provider - defaultHeaders detects host Stainless OS/Arch/RuntimeVer
   assert.equal(claudeMetadata.defaultHeaders?.["X-Stainless-Arch"], expectedArch);
   assert.equal(claudeMetadata.defaultHeaders?.["X-Stainless-Runtime-Version"], "v24.22.0");
   assert.equal(claudeMetadata.defaultHeaders?.["X-Stainless-Package-Version"], "0.137.0");
-  assert.equal(claudeMetadata.defaultHeaders?.["User-Agent"], "claude-cli/2.1.309 (external, sdk-cli)");
+  assert.equal(claudeMetadata.defaultHeaders?.["User-Agent"], `claude-cli/${resolveClaudeCliVersion()} (external, sdk-cli)`);
 
   const provider = new ClaudeProvider();
   const headers = await provider.buildHeaders({

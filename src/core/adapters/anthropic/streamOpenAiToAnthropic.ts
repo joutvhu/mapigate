@@ -1,5 +1,9 @@
 import { repairToolArguments } from "../helpers/toolArgsRepair.js";
 import { type AnthropicStreamState, createStreamState, safeguardResultsFor } from "./types.js";
+import {
+  extractOpenAiContentText,
+  extractMistralThinkingFromContent,
+} from "../../../shared/utils/extractText.js";
 
 /**
  * Translates OpenAI response chunk to Anthropic SSE event format
@@ -51,6 +55,10 @@ export function openAiChunkToAnthropicEvent(
       .join("");
   }
 
+  if (!reasoningText && Array.isArray(delta?.content)) {
+    reasoningText = extractMistralThinkingFromContent(delta.content);
+  }
+
   if (reasoningText) {
     // If a tool call block was open, close it first
     if (streamState.currentToolCallIndex !== undefined) {
@@ -97,7 +105,8 @@ export function openAiChunkToAnthropicEvent(
   }
 
   // 2. Text delta
-  if (typeof delta?.content === "string" && delta.content) {
+  const textContent = extractOpenAiContentText(delta?.content);
+  if (textContent) {
     // If a tool call block was open, close it first
     if (streamState.currentToolCallIndex !== undefined) {
       const prevEntry = streamState.toolCalls.get(streamState.currentToolCallIndex);
@@ -137,7 +146,7 @@ export function openAiChunkToAnthropicEvent(
       `event: content_block_delta\ndata: ${JSON.stringify({
         type: "content_block_delta",
         index: streamState.currentBlockIndex,
-        delta: { type: "text_delta", text: delta.content },
+        delta: { type: "text_delta", text: textContent },
       })}\n\n`
     );
   }

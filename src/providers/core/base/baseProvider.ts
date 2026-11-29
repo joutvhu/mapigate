@@ -45,8 +45,33 @@ export async function checkBinaryInstalled(binary?: string): Promise<boolean> {
   }
 }
 
-import { extractTokenFromAccount, extractHeader } from "./tokenExtractor.js";
-export { extractTokenFromAccount, extractHeader };
+import { extractTokenFromAccount, extractHeader, unpackRawToken } from "./tokenExtractor.js";
+export { extractTokenFromAccount, extractHeader, unpackRawToken };
+
+export function mergeHeadersCaseInsensitive(
+  base: Record<string, string>,
+  overrides?: Record<string, string>
+): Record<string, string> {
+  const result: Record<string, string> = { ...base };
+  if (!overrides) return result;
+  for (const [k, v] of Object.entries(overrides)) {
+    const lower = k.toLowerCase();
+    for (const existing of Object.keys(result)) {
+      if (existing.toLowerCase() === lower) {
+        delete result[existing];
+      }
+    }
+    if (v !== undefined && v !== null && v !== "") {
+      result[k] = String(v);
+    }
+  }
+  return result;
+}
+
+export async function probeFetch(url: string, init: RequestInit): Promise<Response> {
+  const doFetch = isLocalOrIpHost(url) ? fetch : fetchWithDnsBypass;
+  return await doFetch(url, init);
+}
 
 export function mergeAnthropicBeta(...values: (string | undefined | null)[]): string {
   const flags = values

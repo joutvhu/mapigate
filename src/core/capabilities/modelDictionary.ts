@@ -10,6 +10,8 @@ import { normalizeModelCompareKey } from "../../shared/utils/modelUtils.js";
 
 export const STANDARD_MODELS: Record<string, string> = {
   // ── Claude (Anthropic) ──
+  "claude-fable-5-2": "Claude Fable 5.2",
+  "claude-fable-5.2": "Claude Fable 5.2",
   "claude-fable-5-1": "Claude Fable 5.1",
   "claude-fable-5.1": "Claude Fable 5.1",
   "claude-fable-5": "Claude Fable 5",
