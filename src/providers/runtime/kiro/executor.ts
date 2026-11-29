@@ -21,6 +21,10 @@ import {
   executeKiroCreateResponse,
 } from "./createResponse.js";
 import {
+  isKiroGarInCooldown,
+  markKiroGarRateLimited,
+} from "./createResponseConverter.js";
+import {
   KIRO_USER_AGENT,
   KIRO_CLIENT_ATTRIBUTION,
   KIRO_DEFAULT_OPTOUT,
@@ -151,8 +155,14 @@ export async function executeKiro(
 
   const effectiveProxy = (context.provider?.proxyUrl && context.provider.proxyUrl.trim()) || "";
   const createResponseMode = getKiroCreateResponseMode();
+  const isKiroRuntimeEndpoint = targetUrl.includes("://runtime.") && targetUrl.includes(".kiro.dev");
+  const garCooldownKey = context.account?.id || context.account?.name || "";
 
-  if (createResponseMode === "always") {
+  if (
+    createResponseMode === "always" ||
+    (createResponseMode === "auto" &&
+      (isKiroRuntimeEndpoint || (garCooldownKey && isKiroGarInCooldown(garCooldownKey))))
+  ) {
     return await executeKiroCreateResponse({
       context,
       upstreamModel,
@@ -189,9 +199,12 @@ export async function executeKiro(
   if (!upstreamRes.ok) {
     const errText = await upstreamRes.text().catch(() => "");
     if (createResponseMode !== "off" && isKiroUserRateExceeded(upstreamRes.status, errText)) {
+      if (garCooldownKey) {
+        markKiroGarRateLimited(garCooldownKey);
+      }
       logger.warn(
         "KIRO",
-        "429 USER_REQUEST_RATE_EXCEEDED on /generateAssistantResponse; falling back to /v1/responses"
+        "429 USER_REQUEST_RATE_EXCEEDED on /generateAssistantResponse; falling back to /v1/responses (caching /v1/responses for 10m)"
       );
       return await executeKiroCreateResponse({
         context,

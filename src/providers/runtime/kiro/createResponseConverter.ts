@@ -14,6 +14,37 @@ export function isKiroUserRateExceeded(status: number, errText: string): boolean
   return status === 429 && typeof errText === "string" && errText.includes("USER_REQUEST_RATE_EXCEEDED");
 }
 
+const KIRO_GAR_COOLDOWN_MS = 10 * 60 * 1000;
+const garCooldownMap = new Map<string, number>();
+
+export function isKiroGarInCooldown(accountKey: string, now = Date.now()): boolean {
+  if (!accountKey) return false;
+  const expiresAt = garCooldownMap.get(accountKey);
+  if (!expiresAt) return false;
+  if (now >= expiresAt) {
+    garCooldownMap.delete(accountKey);
+    return false;
+  }
+  return true;
+}
+
+export function markKiroGarRateLimited(
+  accountKey: string,
+  cooldownMs = KIRO_GAR_COOLDOWN_MS,
+  now = Date.now()
+): void {
+  if (!accountKey) return;
+  garCooldownMap.set(accountKey, now + cooldownMs);
+}
+
+export function clearKiroGarCooldown(accountKey?: string): void {
+  if (accountKey) {
+    garCooldownMap.delete(accountKey);
+  } else {
+    garCooldownMap.clear();
+  }
+}
+
 export interface KiroCreateResponseMappedError {
   status: number;
   message: string;

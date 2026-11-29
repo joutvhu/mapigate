@@ -139,6 +139,8 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
     const fullBinaryStream = Buffer.concat([frame1, frame2, frame3, frame4]);
 
     const originalFetch = global.fetch;
+    const prevCreateRespEnv = process.env.MAPIGATE_KIRO_CREATE_RESPONSE;
+    process.env.MAPIGATE_KIRO_CREATE_RESPONSE = "off";
     global.fetch = async () =>
       new Response(fullBinaryStream, {
         status: 200,
@@ -204,6 +206,11 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
       // 5. Must conclude with data: [DONE]
       assert.ok(writtenChunks.some((w) => w.includes("data: [DONE]")));
     } finally {
+      if (prevCreateRespEnv === undefined) {
+        delete process.env.MAPIGATE_KIRO_CREATE_RESPONSE;
+      } else {
+        process.env.MAPIGATE_KIRO_CREATE_RESPONSE = prevCreateRespEnv;
+      }
       global.fetch = originalFetch;
     }
   });
@@ -473,5 +480,97 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
     const joined = chunks3.join("");
     assert.ok(joined.includes('"reasoning_content":"Thinking..."'), "Must emit reasoning_content from response.reasoning_text.delta");
     assert.ok(joined.includes('"content":"Hello!"'), "Must emit content from response.output_text.delta");
+  });
+
+  it("routes standard runtime accounts directly to /v1/responses by default and preserves GAR for external_idp", async () => {
+    const { executeKiro } = await import("../src/providers/runtime/kiro/executor.js");
+    const { buildEventStreamFrame } = await import("../src/mitm/handlers/kiro/state.js");
+
+    const seenUrls: string[] = [];
+    const originalFetch = global.fetch;
+    const prevCreateRespEnv = process.env.MAPIGATE_KIRO_CREATE_RESPONSE;
+    delete process.env.MAPIGATE_KIRO_CREATE_RESPONSE;
+
+    global.fetch = (async (url: any) => {
+      const urlStr = String(url);
+      seenUrls.push(urlStr);
+      if (urlStr.endsWith("/generateAssistantResponse")) {
+        const frame = buildEventStreamFrame("assistantResponseEvent", { content: "GAR ok" });
+        return new Response(frame, {
+          status: 200,
+          headers: { "Content-Type": "application/vnd.amazon.eventstream" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          id: "resp_direct",
+          output: [{ type: "message", content: [{ type: "output_text", text: "Direct ok" }] }],
+          usage: { input_tokens: 5, output_tokens: 2 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as any;
+
+    const makeRes = () => ({
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      setHeader() {},
+      flushHeaders() {},
+      status() { return this; },
+      json() { return this; },
+      write() { return true; },
+      end() { this.writableEnded = true; },
+    });
+
+    try {
+      // Standard runtime account (builder-id / social / idc) goes straight to /v1/responses
+      const res1 = await executeKiro({
+        req: { headers: {}, body: {} } as any,
+        res: makeRes() as any,
+        clientFormat: "openai",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "openai",
+        account: {
+          id: "acc_runtime_direct",
+          name: "test-pro",
+          rawApiKey: "aoa_test_token",
+          providerSpecificData: { authMethod: "builder-id" },
+        } as any,
+        body: { stream: false, messages: [{ role: "user", content: "hi" }] },
+        requestId: "req_direct_1",
+        startTime: Date.now(),
+      });
+      assert.equal(res1.ok, true);
+      assert.deepEqual(seenUrls, ["https://runtime.us-east-1.kiro.dev/v1/responses"]);
+
+      // external_idp account still routes via /generateAssistantResponse
+      seenUrls.length = 0;
+      const res2 = await executeKiro({
+        req: { headers: {}, body: {} } as any,
+        res: makeRes() as any,
+        clientFormat: "openai",
+        targetModel: "claude-sonnet-4.5",
+        targetFormat: "openai",
+        account: {
+          id: "acc_ext_idp",
+          name: "test-edu",
+          rawApiKey: "aoa_edu_token",
+          providerSpecificData: { authMethod: "external_idp" },
+        } as any,
+        body: { stream: false, messages: [{ role: "user", content: "hi" }] },
+        requestId: "req_ext_1",
+        startTime: Date.now(),
+      });
+      assert.equal(res2.ok, true);
+      assert.deepEqual(seenUrls, ["https://codewhisperer.us-east-1.amazonaws.com/generateAssistantResponse"]);
+    } finally {
+      if (prevCreateRespEnv === undefined) {
+        delete process.env.MAPIGATE_KIRO_CREATE_RESPONSE;
+      } else {
+        process.env.MAPIGATE_KIRO_CREATE_RESPONSE = prevCreateRespEnv;
+      }
+      global.fetch = originalFetch;
+    }
   });
 });

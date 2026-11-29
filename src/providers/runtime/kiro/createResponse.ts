@@ -5,6 +5,7 @@ import { isZeroContentResponse } from "../../../core/adapters/helpers/zeroConten
 import { ResponseLogger } from "../../../server/proxy/responseLogger.js";
 import { logger, LogSymbol, formatDoneLine } from "../../../shared/logger.js";
 import { resolveDefaultProfileArn } from "./quota.js";
+import { refreshKiroToken } from "./auth.js";
 import { KIRO_CLIENT_ATTRIBUTION, KIRO_DEFAULT_OPTOUT } from "./constants.js";
 import {
   type KiroCreateResponseMode,
@@ -92,6 +93,22 @@ export async function executeKiroCreateResponse(
     { method: "POST", headers: reqHeaders, body: JSON.stringify(payload) },
     effectiveProxy
   );
+
+  // Auto-refresh token and retry once on 401/403
+  if (!upstreamRes.ok && (upstreamRes.status === 401 || upstreamRes.status === 403) && context.account) {
+    const refreshedToken = await refreshKiroToken(context.account);
+    if (refreshedToken) {
+      await upstreamRes.body?.cancel().catch(() => {});
+      reqHeaders["Authorization"] = refreshedToken.startsWith("Bearer ")
+        ? refreshedToken
+        : `Bearer ${refreshedToken}`;
+      upstreamRes = await fetchFn(
+        url,
+        { method: "POST", headers: reqHeaders, body: JSON.stringify(payload) },
+        effectiveProxy
+      );
+    }
+  }
 
   // 1 retry after 1500ms if /v1/responses also returns 429 burst limit
   if (!upstreamRes.ok && upstreamRes.status === 429) {
