@@ -14,6 +14,74 @@ export function isKiroUserRateExceeded(status: number, errText: string): boolean
   return status === 429 && typeof errText === "string" && errText.includes("USER_REQUEST_RATE_EXCEEDED");
 }
 
+export interface KiroCreateResponseMappedError {
+  status: number;
+  message: string;
+  code?: string;
+  type?: string;
+}
+
+/**
+ * Maps Kiro /v1/responses in-band SSE error payloads (from `error` or `response.failed`)
+ * to HTTP status codes matching Kiro IDE's CreateResponse error classifier.
+ */
+export function mapKiroCreateResponseError(
+  err: any,
+  fallbackStatus = 502
+): KiroCreateResponseMappedError {
+  const errObj = err && typeof err === "object" ? err : {};
+  const rawType = typeof errObj.type === "string" ? errObj.type : undefined;
+  const rawCode = typeof errObj.code === "string" ? errObj.code : undefined;
+  const typeLower = (rawType || "").toLowerCase();
+  const codeRaw = rawCode || "";
+  const codeUpper = codeRaw.replace(/^kiro:/i, "").toUpperCase();
+
+  let status = fallbackStatus;
+  if (codeRaw === "context_length_exceeded" || codeUpper === "CONTENT_LENGTH_EXCEEDS_THRESHOLD") {
+    status = 413;
+  } else if (codeRaw === "model_not_found" || typeLower === "not_found") {
+    status = 404;
+  } else if (
+    typeLower === "too_many_requests" ||
+    codeRaw === "rate_limit_exceeded" ||
+    codeUpper === "USER_REQUEST_RATE_EXCEEDED" ||
+    codeUpper === "CREDIT_CONSUMPTION_RATE_EXCEEDED" ||
+    codeUpper === "SERVICE_REQUEST_RATE_EXCEEDED"
+  ) {
+    status = 429;
+  } else if (
+    typeLower === "insufficient_quota" ||
+    codeRaw === "credit_balance_exhausted" ||
+    codeUpper === "MONTHLY_REQUEST_COUNT" ||
+    codeUpper === "USAGE_LIMIT_REACHED"
+  ) {
+    status = 402;
+  } else if (
+    codeRaw === "access_denied" ||
+    codeRaw === "kiro:model_requires_user_opt_in" ||
+    codeUpper === "FEATURE_NOT_SUPPORTED"
+  ) {
+    status = 403;
+  } else if (typeLower === "invalid_request" || /^(invalid|unsupported|missing)_/.test(codeRaw)) {
+    status = 400;
+  } else if (codeRaw === "server_is_overloaded" || codeUpper === "INSUFFICIENT_MODEL_CAPACITY") {
+    status = 503;
+  } else if (typeLower === "model_error" || typeLower === "server_error") {
+    status = 500;
+  }
+
+  const message =
+    (typeof errObj.message === "string" && errObj.message.trim()) ||
+    `Kiro /v1/responses stream failed (${rawType || rawCode || "unknown"})`;
+
+  return {
+    status,
+    message,
+    ...(rawCode ? { code: rawCode } : {}),
+    ...(rawType ? { type: rawType } : {}),
+  };
+}
+
 export function buildKiroCreateResponseUrl(region: string): string {
   const runtimeRegion = resolveKiroServiceRegion("runtime", region || "us-east-1");
   return `https://runtime.${runtimeRegion}.kiro.dev/v1/responses`;
@@ -130,6 +198,15 @@ export function buildKiroCreateResponsePayload(
   if (maxTokens !== undefined) payload.max_output_tokens = maxTokens;
   if (body?.temperature !== undefined) payload.temperature = body.temperature;
   if (body?.top_p !== undefined) payload.top_p = body.top_p;
+
+  if (body?.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) && Object.keys(body.metadata).length > 0) {
+    payload.metadata = body.metadata;
+  }
+  if (body?.reasoning && typeof body.reasoning === "object" && !Array.isArray(body.reasoning) && Object.keys(body.reasoning).length > 0) {
+    payload.reasoning = body.reasoning;
+  } else if (typeof body?.reasoning_effort === "string" && body.reasoning_effort.trim()) {
+    payload.reasoning = { effort: body.reasoning_effort.trim() };
+  }
 
   return payload;
 }

@@ -2,6 +2,7 @@ import type { ProviderRequestContext, ModelCallResult } from "../../core/types.j
 import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
 import { ResponseLogger } from "../../../server/proxy/responseLogger.js";
 import { logger, LogSymbol, formatDoneLine } from "../../../shared/logger.js";
+import { mapKiroCreateResponseError } from "./createResponseConverter.js";
 
 export interface StreamKiroCreateResponseParams {
   upstreamRes: globalThis.Response;
@@ -19,13 +20,6 @@ export async function streamKiroCreateResponse(
   const { upstreamRes, res, context, rawModel, targetModel, responseId, created } = params;
   const { req, clientFormat, startTime, requestId, reqTag = "KIRO" } = context;
 
-  if (!res.headersSent) {
-    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache");
-    res.setHeader("Connection", "keep-alive");
-    res.flushHeaders?.();
-  }
-
   const reader = upstreamRes.body?.getReader();
   if (!reader) {
     return { ok: false, status: 502, error: "Empty stream body from Kiro /v1/responses" };
@@ -34,12 +28,17 @@ export async function streamKiroCreateResponse(
   const decoder = new TextDecoder();
   let buffer = "";
   let fullText = "";
+  let fullReasoning = "";
   let promptTokens = context.rtkStats?.compressedTokens || 0;
   let completionTokens = 0;
   let sawToolUse = false;
+  let sawRefusalDelta = false;
+  let hasOutputContent = false;
+  let headersCommitted = false;
   let terminalFinishReason: string | undefined;
   let toolIdxCounter = 0;
   let clientDisconnected = false;
+  const pendingRawChunks: string[] = [];
   const itemIdToToolIdx = new Map<string, number>();
 
   const onClose = () => {
@@ -50,17 +49,195 @@ export async function streamKiroCreateResponse(
     res.once("close", onClose);
   }
 
+  const detachClose = () => {
+    if (typeof res?.off === "function") {
+      res.off("close", onClose);
+    } else if (typeof res?.removeListener === "function") {
+      res.removeListener("close", onClose);
+    }
+  };
+
+  const commitHeaders = () => {
+    if (headersCommitted || clientDisconnected || res?.writableEnded || res?.destroyed) return;
+    if (!res.headersSent) {
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      res.flushHeaders?.();
+    }
+    headersCommitted = true;
+    if (clientFormat === "responses" && pendingRawChunks.length > 0) {
+      for (const chunk of pendingRawChunks) {
+        if (!clientDisconnected && !res?.writableEnded && !res?.destroyed) {
+          res.write(chunk);
+        }
+      }
+      pendingRawChunks.length = 0;
+    }
+  };
+
   const anthropicState =
     clientFormat === "anthropic" ? AnthropicAdapter.createStreamState(`msg_${requestId}`) : undefined;
 
   const writeOpenAiOrAnthropicChunk = (chunk: any) => {
     if (clientDisconnected || res?.writableEnded || res?.destroyed) return;
+    commitHeaders();
     if (clientFormat === "anthropic" && anthropicState) {
       const events = AnthropicAdapter.openAiChunkToAnthropicEvent(chunk, `msg_${requestId}`, anthropicState);
       for (const ev of events) res.write(ev);
     } else {
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
     }
+  };
+
+  const processSseLine = (line: string): ModelCallResult | null => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return null;
+    const jsonStr = trimmed.slice(5).trim();
+    if (!jsonStr || jsonStr === "[DONE]") return null;
+
+    let ev: any;
+    try {
+      ev = JSON.parse(jsonStr);
+    } catch {
+      return null;
+    }
+
+    const evType = ev?.type;
+    if (evType === "kiro:keep_alive") return null;
+
+    if (
+      evType === "error" ||
+      evType === "response.failed" ||
+      (evType === "response.completed" && ev.response?.status === "failed")
+    ) {
+      const errObj = evType === "error" ? (ev.error || ev) : (ev.response?.error || ev.error || ev);
+      const mapped = mapKiroCreateResponseError(errObj);
+      reader.cancel().catch(() => {});
+      if (headersCommitted && !clientDisconnected && !res?.writableEnded && !res?.destroyed) {
+        res.end();
+      }
+      return { ok: false, status: mapped.status, error: mapped.message };
+    }
+
+    if (evType === "response.output_text.delta" && typeof ev.delta === "string") {
+      fullText += ev.delta;
+      if (ev.delta.length > 0) {
+        hasOutputContent = true;
+        commitHeaders();
+        if (clientFormat !== "responses") {
+          writeOpenAiOrAnthropicChunk({
+            id: responseId,
+            object: "chat.completion.chunk",
+            created,
+            model: rawModel,
+            choices: [{ index: 0, delta: { content: ev.delta }, finish_reason: null }],
+          });
+        }
+      }
+    } else if (
+      (evType === "response.reasoning_text.delta" ||
+        evType === "response.reasoning.delta" ||
+        evType === "response.reasoning_summary_text.delta") &&
+      typeof ev.delta === "string"
+    ) {
+      fullReasoning += ev.delta;
+      if (ev.delta.length > 0) {
+        hasOutputContent = true;
+        commitHeaders();
+        if (clientFormat !== "responses") {
+          writeOpenAiOrAnthropicChunk({
+            id: responseId,
+            object: "chat.completion.chunk",
+            created,
+            model: rawModel,
+            choices: [{ index: 0, delta: { reasoning_content: ev.delta }, finish_reason: null }],
+          });
+        }
+      }
+    } else if (
+      (evType === "response.refusal.delta" && typeof ev.delta === "string") ||
+      (evType === "response.refusal.done" && typeof ev.refusal === "string" && !sawRefusalDelta)
+    ) {
+      const refusalText = evType === "response.refusal.delta" ? ev.delta : ev.refusal;
+      if (evType === "response.refusal.delta") sawRefusalDelta = true;
+      fullText += refusalText;
+      if (refusalText.length > 0) {
+        hasOutputContent = true;
+        commitHeaders();
+        if (clientFormat !== "responses") {
+          writeOpenAiOrAnthropicChunk({
+            id: responseId,
+            object: "chat.completion.chunk",
+            created,
+            model: rawModel,
+            choices: [{ index: 0, delta: { content: refusalText }, finish_reason: null }],
+          });
+        }
+      }
+    } else if (evType === "response.output_item.added" && ev.item?.type === "function_call") {
+      sawToolUse = true;
+      hasOutputContent = true;
+      commitHeaders();
+      const idx = toolIdxCounter++;
+      if (ev.item.id) itemIdToToolIdx.set(ev.item.id, idx);
+      if (clientFormat !== "responses") {
+        writeOpenAiOrAnthropicChunk({
+          id: responseId,
+          object: "chat.completion.chunk",
+          created,
+          model: rawModel,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: idx,
+                    id: ev.item.call_id || ev.item.id || `call_${Date.now()}_${idx}`,
+                    type: "function",
+                    function: { name: ev.item.name || "", arguments: "" },
+                  },
+                ],
+              },
+              finish_reason: null,
+            },
+          ],
+        });
+      }
+    } else if (evType === "response.function_call_arguments.delta" && typeof ev.delta === "string") {
+      sawToolUse = true;
+      hasOutputContent = true;
+      commitHeaders();
+      const idx = (ev.item_id && itemIdToToolIdx.get(ev.item_id)) ?? 0;
+      if (clientFormat !== "responses") {
+        writeOpenAiOrAnthropicChunk({
+          id: responseId,
+          object: "chat.completion.chunk",
+          created,
+          model: rawModel,
+          choices: [
+            {
+              index: 0,
+              delta: { tool_calls: [{ index: idx, function: { arguments: ev.delta } }] },
+              finish_reason: null,
+            },
+          ],
+        });
+      }
+    } else if (evType === "response.completed" || evType === "response.incomplete") {
+      const u = ev.response?.usage;
+      if (u) {
+        if (typeof u.input_tokens === "number") promptTokens = u.input_tokens;
+        if (typeof u.output_tokens === "number") completionTokens = u.output_tokens;
+      }
+      if (evType === "response.incomplete") {
+        const reason = ev.response?.incomplete_details?.reason;
+        terminalFinishReason = reason === "content_filter" ? "content_filter" : "length";
+      }
+    }
+
+    return null;
   };
 
   try {
@@ -72,7 +249,11 @@ export async function streamKiroCreateResponse(
 
       const decoded = decoder.decode(value, { stream: true });
       if (clientFormat === "responses" && !clientDisconnected && !res?.writableEnded && !res?.destroyed) {
-        res.write(decoded);
+        if (headersCommitted) {
+          res.write(decoded);
+        } else {
+          pendingRawChunks.push(decoded);
+        }
       }
 
       buffer += decoded;
@@ -80,99 +261,29 @@ export async function streamKiroCreateResponse(
       buffer = lines.pop() || "";
 
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const jsonStr = trimmed.slice(5).trim();
-        if (!jsonStr || jsonStr === "[DONE]") continue;
-
-        let ev: any;
-        try {
-          ev = JSON.parse(jsonStr);
-        } catch {
-          continue;
-        }
-
-        if (ev.type === "response.output_text.delta" && typeof ev.delta === "string") {
-          fullText += ev.delta;
-          if (clientFormat !== "responses") {
-            writeOpenAiOrAnthropicChunk({
-              id: responseId,
-              object: "chat.completion.chunk",
-              created,
-              model: rawModel,
-              choices: [{ index: 0, delta: { content: ev.delta }, finish_reason: null }],
-            });
-          }
-        } else if (ev.type === "response.reasoning_summary_text.delta" && typeof ev.delta === "string") {
-          if (clientFormat !== "responses") {
-            writeOpenAiOrAnthropicChunk({
-              id: responseId,
-              object: "chat.completion.chunk",
-              created,
-              model: rawModel,
-              choices: [{ index: 0, delta: { reasoning_content: ev.delta }, finish_reason: null }],
-            });
-          }
-        } else if (ev.type === "response.output_item.added" && ev.item?.type === "function_call") {
-          sawToolUse = true;
-          const idx = toolIdxCounter++;
-          if (ev.item.id) itemIdToToolIdx.set(ev.item.id, idx);
-          if (clientFormat !== "responses") {
-            writeOpenAiOrAnthropicChunk({
-              id: responseId,
-              object: "chat.completion.chunk",
-              created,
-              model: rawModel,
-              choices: [
-                {
-                  index: 0,
-                  delta: {
-                    tool_calls: [
-                      {
-                        index: idx,
-                        id: ev.item.call_id || ev.item.id || `call_${Date.now()}_${idx}`,
-                        type: "function",
-                        function: { name: ev.item.name || "", arguments: "" },
-                      },
-                    ],
-                  },
-                  finish_reason: null,
-                },
-              ],
-            });
-          }
-        } else if (ev.type === "response.function_call_arguments.delta" && typeof ev.delta === "string") {
-          const idx = (ev.item_id && itemIdToToolIdx.get(ev.item_id)) ?? 0;
-          if (clientFormat !== "responses") {
-            writeOpenAiOrAnthropicChunk({
-              id: responseId,
-              object: "chat.completion.chunk",
-              created,
-              model: rawModel,
-              choices: [
-                {
-                  index: 0,
-                  delta: { tool_calls: [{ index: idx, function: { arguments: ev.delta } }] },
-                  finish_reason: null,
-                },
-              ],
-            });
-          }
-        } else if (ev.type === "response.completed" || ev.type === "response.incomplete") {
-          const u = ev.response?.usage;
-          if (u) {
-            if (typeof u.input_tokens === "number") promptTokens = u.input_tokens;
-            if (typeof u.output_tokens === "number") completionTokens = u.output_tokens;
-          }
-          if (ev.type === "response.incomplete") {
-            const reason = ev.response?.incomplete_details?.reason;
-            terminalFinishReason = reason === "content_filter" ? "content_filter" : "length";
-          }
-        }
+        const errResult = processSseLine(line);
+        if (errResult) return errResult;
       }
     }
 
+    if (buffer.trim()) {
+      const errResult = processSseLine(buffer);
+      if (errResult) return errResult;
+    }
+
+    if (!clientDisconnected && !hasOutputContent && !sawToolUse && completionTokens === 0) {
+      if (headersCommitted && !res?.writableEnded && !res?.destroyed) {
+        res.end();
+      }
+      return {
+        ok: false,
+        status: 502,
+        error: "Upstream Kiro /v1/responses stream returned empty content",
+      };
+    }
+
     if (!clientDisconnected && !res?.writableEnded && !res?.destroyed) {
+      commitHeaders();
       if (clientFormat !== "responses") {
         writeOpenAiOrAnthropicChunk({
           id: responseId,
@@ -197,19 +308,19 @@ export async function streamKiroCreateResponse(
       res.end();
     }
   } catch (streamErr: any) {
-    if (!res.headersSent) {
+    if (!headersCommitted && !res.headersSent) {
       return { ok: false, status: 502, error: streamErr.message };
     }
     if (!res.writableEnded && !res.destroyed) res.end();
     return { ok: false, status: 502, error: streamErr.message };
   } finally {
-    if (typeof res?.off === "function") {
-      res.off("close", onClose);
-    }
+    detachClose();
   }
 
   const durationMs = Date.now() - startTime;
-  if (!completionTokens) completionTokens = Math.ceil(fullText.length / 4);
+  if (!completionTokens) {
+    completionTokens = Math.ceil((fullText.length + fullReasoning.length) / 4);
+  }
   const calculatedCost = ResponseLogger.logSuccess({
     requestId,
     startTime,
@@ -229,8 +340,8 @@ export async function streamKiroCreateResponse(
     reasoningTokens: 0,
     tokensSavedByRtk: context.rtkStats?.tokensSaved || 0,
     is1mContext: context.is1mContext,
-    requestHeaders: req.headers as Record<string, string>,
-    requestBody: req.body,
+    requestHeaders: req?.headers as Record<string, string>,
+    requestBody: req?.body,
   });
   const doneMsg = formatDoneLine({
     durationMs,

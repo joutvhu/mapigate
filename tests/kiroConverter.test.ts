@@ -263,4 +263,215 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
     assert.equal(capturedHeaders["x-amzn-kiro-profile"], "arn:aws:codewhisperer:us-east-1:123456789012:profile/test");
     assert.equal(capturedBody.origin, undefined);
   });
+
+  it("strips GAR-only headers and preserves metadata/reasoning in executeKiroCreateResponse", async () => {
+    const { executeKiroCreateResponse } = await import("../src/providers/runtime/kiro/createResponse.js");
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody: any = null;
+
+    const mockRes: any = {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      setHeader() {},
+      flushHeaders() {},
+      status() { return this; },
+      json() { return this; },
+      write() { return true; },
+      end() { this.writableEnded = true; },
+    };
+
+    const result = await executeKiroCreateResponse({
+      context: {
+        req: {} as any,
+        res: mockRes,
+        clientFormat: "openai",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "openai",
+        body: {
+          stream: false,
+          messages: [{ role: "user", content: "hi" }],
+          reasoning_effort: "high",
+          metadata: { "kiro:conversation_id": "conv-123" },
+        },
+        requestId: "test_create_resp_headers",
+        startTime: Date.now(),
+      },
+      upstreamModel: "claude-opus-5.5",
+      region: "us-east-1",
+      headers: {
+        Authorization: "Bearer test-token",
+        "x-amz-sso-bearer": "test-token",
+        "x-amz-user-agent": "aws-sdk-js/3.0.0",
+        "x-amzn-codewhisperer-machine-id": "kiro-desktop",
+        "x-amzn-codewhisperer-profile-arn": "arn:aws:codewhisperer:us-east-1:123456789012:profile/test",
+        "x-amzn-kiro-agent-mode": "spec",
+        "X-Amz-Target": "AmazonCodeWhispererStreamingService.GenerateAssistantResponse",
+      },
+      effectiveProxy: "",
+      isStreaming: false,
+      profileArn: "arn:aws:codewhisperer:us-east-1:123456789012:profile/test",
+      fetchFn: async (_url: any, init: any) => {
+        capturedHeaders = init.headers;
+        capturedBody = JSON.parse(init.body);
+        return new Response(
+          JSON.stringify({
+            id: "resp_2",
+            output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      },
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(capturedHeaders["x-amzn-kiro-client-attribution"], "kiro-ide");
+    assert.equal(capturedHeaders["x-amzn-codewhisperer-optout"], "true");
+    assert.equal(capturedHeaders["x-amzn-kiro-attempt"], "1;max=3");
+    assert.equal(capturedHeaders["x-amz-sso-bearer"], undefined);
+    assert.equal(capturedHeaders["x-amz-user-agent"], undefined);
+    assert.equal(capturedHeaders["x-amzn-codewhisperer-machine-id"], undefined);
+    assert.equal(capturedHeaders["x-amzn-codewhisperer-profile-arn"], undefined);
+    assert.equal(capturedHeaders["x-amzn-kiro-agent-mode"], undefined);
+    assert.equal(capturedHeaders["X-Amz-Target"], undefined);
+    assert.deepEqual(capturedBody.metadata, { "kiro:conversation_id": "conv-123" });
+    assert.deepEqual(capturedBody.reasoning, { effort: "high" });
+  });
+
+  it("defers headers and fails over on in-band SSE error or empty stream in streamKiroCreateResponse", async () => {
+    const { executeKiroCreateResponse } = await import("../src/providers/runtime/kiro/createResponse.js");
+
+    // Case 1: In-band response.failed with rate_limit_exceeded after response.created
+    const failedSse = [
+      'data: {"type":"kiro:keep_alive"}\n\n',
+      'data: {"type":"response.created","response":{"id":"r1","status":"in_progress"}}\n\n',
+      'data: {"type":"response.failed","response":{"id":"r1","status":"failed","error":{"type":"too_many_requests","code":"rate_limit_exceeded","message":"Rate limit exceeded"}}}\n\n',
+    ].join("");
+
+    let wroteAfterCreated = false;
+    let headersFlushed = false;
+    const mockRes1: any = {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      setHeader() { this.headersSent = true; },
+      flushHeaders() { headersFlushed = true; },
+      write() { wroteAfterCreated = true; return true; },
+      end() { this.writableEnded = true; },
+    };
+
+    const failResult = await executeKiroCreateResponse({
+      context: {
+        req: { headers: {}, body: {} } as any,
+        res: mockRes1,
+        clientFormat: "responses",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "kiro",
+        body: { stream: true, messages: [{ role: "user", content: "hi" }] },
+        requestId: "test_sse_fail",
+        startTime: Date.now(),
+      },
+      upstreamModel: "claude-opus-5.5",
+      region: "us-east-1",
+      headers: { Authorization: "Bearer test-token" },
+      effectiveProxy: "",
+      isStreaming: true,
+      retryDelayMs: 0,
+      fetchFn: async () =>
+        new Response(failedSse, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    });
+
+    assert.equal(failResult.ok, false);
+    assert.equal(failResult.status, 429);
+    assert.equal(failResult.error, "Rate limit exceeded");
+    assert.equal(headersFlushed, false, "Must NOT flush headers before content arrives");
+    assert.equal(wroteAfterCreated, false, "Must NOT write partial SSE to client on pre-content failure");
+
+    // Case 2: Empty 200 stream (IN 0 / OUT 0) must return ok: false so combo falls back
+    const emptySse = [
+      'data: {"type":"response.created","response":{"id":"r2","status":"in_progress"}}\n\n',
+      'data: {"type":"response.completed","response":{"id":"r2","status":"completed","usage":{"input_tokens":0,"output_tokens":0}}}\n\n',
+    ].join("");
+
+    let emptyWrote = false;
+    const mockRes2: any = {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      setHeader() { this.headersSent = true; },
+      flushHeaders() {},
+      write() { emptyWrote = true; return true; },
+      end() { this.writableEnded = true; },
+    };
+
+    const emptyResult = await executeKiroCreateResponse({
+      context: {
+        req: { headers: {}, body: {} } as any,
+        res: mockRes2,
+        clientFormat: "responses",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "kiro",
+        body: { stream: true, messages: [{ role: "user", content: "hi" }] },
+        requestId: "test_sse_empty",
+        startTime: Date.now(),
+      },
+      upstreamModel: "claude-opus-5.5",
+      region: "us-east-1",
+      headers: { Authorization: "Bearer test-token" },
+      effectiveProxy: "",
+      isStreaming: true,
+      retryDelayMs: 0,
+      fetchFn: async () =>
+        new Response(emptySse, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    });
+
+    assert.equal(emptyResult.ok, false);
+    assert.equal(emptyResult.status, 502);
+    assert.equal(emptyWrote, false, "Must NOT write empty SSE response to client");
+
+    // Case 3: Reasoning delta (response.reasoning_text.delta) + text delta flushes cleanly
+    const validSse = [
+      'data: {"type":"response.created","response":{"id":"r3","status":"in_progress"}}\n\n',
+      'data: {"type":"response.reasoning_text.delta","delta":"Thinking..."}\n\n',
+      'data: {"type":"response.output_text.delta","delta":"Hello!"}\n\n',
+      'data: {"type":"response.completed","response":{"id":"r3","status":"completed","usage":{"input_tokens":10,"output_tokens":5}}}\n\n',
+    ].join("");
+
+    const chunks3: string[] = [];
+    const mockRes3: any = {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      setHeader() { this.headersSent = true; },
+      flushHeaders() {},
+      write(chunk: string) { chunks3.push(chunk); return true; },
+      end() { this.writableEnded = true; },
+    };
+
+    const okResult = await executeKiroCreateResponse({
+      context: {
+        req: { headers: {}, body: {} } as any,
+        res: mockRes3,
+        clientFormat: "openai",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "kiro",
+        body: { stream: true, messages: [{ role: "user", content: "hi" }] },
+        requestId: "test_sse_reasoning",
+        startTime: Date.now(),
+      },
+      upstreamModel: "claude-opus-5.5",
+      region: "us-east-1",
+      headers: { Authorization: "Bearer test-token" },
+      effectiveProxy: "",
+      isStreaming: true,
+      retryDelayMs: 0,
+      fetchFn: async () =>
+        new Response(validSse, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    });
+
+    assert.equal(okResult.ok, true);
+    const joined = chunks3.join("");
+    assert.ok(joined.includes('"reasoning_content":"Thinking..."'), "Must emit reasoning_content from response.reasoning_text.delta");
+    assert.ok(joined.includes('"content":"Hello!"'), "Must emit content from response.output_text.delta");
+  });
 });

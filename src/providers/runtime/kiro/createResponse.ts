@@ -5,6 +5,7 @@ import { isZeroContentResponse } from "../../../core/adapters/helpers/zeroConten
 import { ResponseLogger } from "../../../server/proxy/responseLogger.js";
 import { logger, LogSymbol, formatDoneLine } from "../../../shared/logger.js";
 import { resolveDefaultProfileArn } from "./quota.js";
+import { KIRO_CLIENT_ATTRIBUTION, KIRO_DEFAULT_OPTOUT } from "./constants.js";
 import {
   type KiroCreateResponseMode,
   getKiroCreateResponseMode,
@@ -74,9 +75,17 @@ export async function executeKiroCreateResponse(
     "Content-Type": "application/json",
     Accept: isStreaming ? "text/event-stream" : "application/json",
     "x-amzn-kiro-origin": "AI_EDITOR",
+    "x-amzn-codewhisperer-optout": headers["x-amzn-codewhisperer-optout"] || KIRO_DEFAULT_OPTOUT,
+    "x-amzn-kiro-client-attribution": headers["x-amzn-kiro-client-attribution"] || KIRO_CLIENT_ATTRIBUTION,
+    "x-amzn-kiro-attempt": headers["x-amzn-kiro-attempt"] || "1;max=3",
     ...(effectiveProfileArn ? { "x-amzn-kiro-profile": effectiveProfileArn } : {}),
   };
   delete reqHeaders["X-Amz-Target"];
+  delete reqHeaders["x-amz-sso-bearer"];
+  delete reqHeaders["x-amz-user-agent"];
+  delete reqHeaders["x-amzn-codewhisperer-machine-id"];
+  delete reqHeaders["x-amzn-codewhisperer-profile-arn"];
+  delete reqHeaders["x-amzn-kiro-agent-mode"];
 
   let upstreamRes = await fetchFn(
     url,

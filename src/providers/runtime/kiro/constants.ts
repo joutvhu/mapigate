@@ -6,6 +6,8 @@
 export const KIRO_IDE_VERSION = "1.5.49";
 export const KIRO_KAS_VERSION = "0.66.123-hotfix.2";
 export const KIRO_OS_PLATFORM = "win32";
+export const KIRO_CLIENT_ATTRIBUTION = "kiro-ide";
+export const KIRO_DEFAULT_OPTOUT = "true";
 
 /**
  * Standard Kiro User-Agent matching official Kiro IDE & KAS.

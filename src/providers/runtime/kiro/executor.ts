@@ -20,7 +20,12 @@ import {
   isKiroUserRateExceeded,
   executeKiroCreateResponse,
 } from "./createResponse.js";
-import { KIRO_USER_AGENT, extractKiroForwardHeaders } from "./constants.js";
+import {
+  KIRO_USER_AGENT,
+  KIRO_CLIENT_ATTRIBUTION,
+  KIRO_DEFAULT_OPTOUT,
+  extractKiroForwardHeaders,
+} from "./constants.js";
 
 interface BufferedToolCall {
   id: string;
@@ -100,6 +105,8 @@ export async function executeKiro(
     "User-Agent": KIRO_USER_AGENT,
     "x-amz-user-agent": KIRO_USER_AGENT,
     "x-amzn-kiro-agent-mode": "spec",
+    "x-amzn-kiro-client-attribution": KIRO_CLIENT_ATTRIBUTION,
+    "x-amzn-codewhisperer-optout": KIRO_DEFAULT_OPTOUT,
     "x-amzn-codewhisperer-machine-id": "kiro-desktop",
     ...provCustomHeaders,
     ...clientForwardHeaders,
@@ -111,7 +118,7 @@ export async function executeKiro(
   }
 
   if (authMethod === "api-key" || authMethod === "api_key") {
-    headers["tokentype"] = "API_KEY";
+    headers["TokenType"] = "API_KEY";
   } else if (authMethod === "external_idp") {
     headers["TokenType"] = "EXTERNAL_IDP";
   }

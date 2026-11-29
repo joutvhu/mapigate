@@ -13,7 +13,7 @@ export const ANTIGRAVITY_IDE_VERSION = "2.36.0";
  * Format generated matches Go `codeassistclient.userAgent`:
  * `antigravity/hub/<version> (os_type=<os>; arch=<arch>; cl=<cl>; auth_method=oauth)`
  */
-export const ANTIGRAVITY_CHANGELIST = "1029311855";
+export const ANTIGRAVITY_CHANGELIST = "1031268331";
 
 export function getAntigravityUserAgent(): string {
   const os = typeof process !== "undefined" && process.platform ? process.platform : "win32";
