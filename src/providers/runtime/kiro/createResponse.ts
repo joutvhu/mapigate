@@ -6,7 +6,12 @@ import { ResponseLogger } from "../../../server/proxy/responseLogger.js";
 import { logger, LogSymbol, formatDoneLine } from "../../../shared/logger.js";
 import { resolveDefaultProfileArn } from "./quota.js";
 import { refreshKiroToken } from "./auth.js";
-import { KIRO_CLIENT_ATTRIBUTION, KIRO_DEFAULT_OPTOUT } from "./constants.js";
+import {
+  KIRO_CLIENT_ATTRIBUTION,
+  KIRO_CREATE_RESPONSE_USER_AGENT,
+  KIRO_DEFAULT_OPTOUT,
+  KIRO_USER_AGENT,
+} from "./constants.js";
 import {
   type KiroCreateResponseMode,
   getKiroCreateResponseMode,
@@ -72,17 +77,24 @@ export async function executeKiroCreateResponse(
   const url = buildKiroCreateResponseUrl(region);
   const payload = buildKiroCreateResponsePayload(body, upstreamModel, isStreaming, effectiveProfileArn);
 
+  const incomingUa = (headers["User-Agent"] || headers["user-agent"] || "").trim();
+  const effectiveUa =
+    !incomingUa || incomingUa === KIRO_USER_AGENT ? KIRO_CREATE_RESPONSE_USER_AGENT : incomingUa;
+
   const reqHeaders: Record<string, string> = {
     ...headers,
     "Content-Type": "application/json",
     Accept: isStreaming ? "text/event-stream" : "application/json",
+    "User-Agent": effectiveUa,
     "x-amzn-kiro-origin": "AI_EDITOR",
     "x-amzn-codewhisperer-optout": headers["x-amzn-codewhisperer-optout"] || KIRO_DEFAULT_OPTOUT,
     "x-amzn-kiro-client-attribution": headers["x-amzn-kiro-client-attribution"] || KIRO_CLIENT_ATTRIBUTION,
     "x-amzn-kiro-attempt": headers["x-amzn-kiro-attempt"] || "1;max=3",
+    "x-amzn-kiro-fallback": headers["x-amzn-kiro-fallback"] || "0;max=0",
     ...(effectiveProfileArn ? { "x-amzn-kiro-profile": effectiveProfileArn } : {}),
   };
   delete reqHeaders["X-Amz-Target"];
+  delete reqHeaders["user-agent"];
   delete reqHeaders["x-amz-sso-bearer"];
   delete reqHeaders["x-amz-user-agent"];
   delete reqHeaders["x-amzn-codewhisperer-machine-id"];
@@ -111,44 +123,49 @@ export async function executeKiroCreateResponse(
     }
   }
 
-  // 1 retry on 429 burst limit, respecting x-amzn-kiro-ratelimit-retry-after / retry-after (capped at 5000ms)
+  // Match Kiro IDE QClientRetryStrategy (max=3 attempts -> up to 2 retries on transient 429, capped at 5000ms)
+  const MAX_ATTEMPTS = 3;
   const MAX_INLINE_RETRY_WAIT_MS = 5000;
   let preReadErrText: string | null = null;
-  if (!upstreamRes.ok && upstreamRes.status === 429) {
+  for (let attempt = 1; attempt < MAX_ATTEMPTS && !upstreamRes.ok && upstreamRes.status === 429; attempt++) {
     preReadErrText = await upstreamRes.text().catch(() => "");
     const hintedMs = parseKiroRetryAfterMs(upstreamRes.headers, preReadErrText);
+    const snippet = preReadErrText.replace(/\s+/g, " ").trim().slice(0, 180);
     if (hintedMs !== undefined && hintedMs > MAX_INLINE_RETRY_WAIT_MS) {
       logger.warn(
         "KIRO",
-        `/v1/responses returned 429 (retry-after ${hintedMs}ms > ${MAX_INLINE_RETRY_WAIT_MS}ms); failing over immediately`
+        `/v1/responses returned 429 (retry-after ${hintedMs}ms > ${MAX_INLINE_RETRY_WAIT_MS}ms); failing over immediately${snippet ? ` · ${snippet}` : ""}`
       );
-    } else {
-      const waitMs =
-        retryDelayMs === 0
-          ? 0
-          : hintedMs !== undefined && hintedMs > 0
-          ? hintedMs
-          : retryDelayMs;
-      logger.warn(
-        "KIRO",
-        `/v1/responses returned 429; retrying once after ${waitMs}ms${
-          hintedMs !== undefined ? ` (server hint: ${hintedMs}ms)` : ""
-        }`
-      );
-      if (waitMs > 0) {
-        await new Promise((r) => setTimeout(r, waitMs));
-      }
-      preReadErrText = null;
-      const retryHeaders: Record<string, string> = {
-        ...reqHeaders,
-        "x-amzn-kiro-attempt": "2;max=3",
-      };
-      upstreamRes = await fetchFn(
-        url,
-        { method: "POST", headers: retryHeaders, body: JSON.stringify(payload) },
-        effectiveProxy
-      );
+      break;
     }
+
+    const baseDelay = retryDelayMs === 0 ? 0 : retryDelayMs * attempt;
+    const waitMs =
+      retryDelayMs === 0
+        ? 0
+        : hintedMs !== undefined && hintedMs > 0
+        ? Math.min(hintedMs, MAX_INLINE_RETRY_WAIT_MS)
+        : Math.min(baseDelay, MAX_INLINE_RETRY_WAIT_MS);
+    logger.warn(
+      "KIRO",
+      `/v1/responses returned 429 (attempt ${attempt}/${MAX_ATTEMPTS}); retrying after ${waitMs}ms${
+        hintedMs !== undefined ? ` (server hint: ${hintedMs}ms)` : ""
+      }${snippet ? ` · ${snippet}` : ""}`
+    );
+    if (waitMs > 0) {
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    preReadErrText = null;
+    const nextAttempt = attempt + 1;
+    const retryHeaders: Record<string, string> = {
+      ...reqHeaders,
+      "x-amzn-kiro-attempt": `${nextAttempt};max=${MAX_ATTEMPTS}`,
+    };
+    upstreamRes = await fetchFn(
+      url,
+      { method: "POST", headers: retryHeaders, body: JSON.stringify(payload) },
+      effectiveProxy
+    );
   }
 
   if (!upstreamRes.ok) {

@@ -14,6 +14,7 @@ export async function refreshKiroToken(account: any): Promise<string | null> {
 
   let newAccessToken: string | null = null;
   let newRefreshToken: string | null = null;
+  let newProfileArn: string | null = null;
   let expiresInSec = 3600;
 
   try {
@@ -65,6 +66,7 @@ export async function refreshKiroToken(account: any): Promise<string | null> {
         const data: any = await res.json();
         newAccessToken = data.accessToken || data.access_token;
         newRefreshToken = data.refreshToken;
+        if (data.profileArn && !psd.profileArn) newProfileArn = data.profileArn;
         if (data.expiresIn) expiresInSec = Number(data.expiresIn);
       }
     } else {
@@ -83,6 +85,7 @@ export async function refreshKiroToken(account: any): Promise<string | null> {
         const data: any = await res.json();
         newAccessToken = data.accessToken || data.access_token;
         newRefreshToken = data.refreshToken;
+        if (data.profileArn && !psd.profileArn) newProfileArn = data.profileArn;
         if (data.expiresIn) expiresInSec = Number(data.expiresIn);
       }
     }
@@ -95,6 +98,7 @@ export async function refreshKiroToken(account: any): Promise<string | null> {
         ...psd,
         accessToken: newAccessToken,
         ...(newRefreshToken ? { refreshToken: newRefreshToken } : {}),
+        ...(newProfileArn ? { profileArn: newProfileArn } : {}),
         expiresAt,
         tokenExpiresAt: expiresAt,
       };

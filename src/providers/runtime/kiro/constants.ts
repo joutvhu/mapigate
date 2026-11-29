@@ -14,6 +14,7 @@ export const KIRO_DEFAULT_OPTOUT = "true";
  * Format: aws-sdk-js/3.0.0 KiroIDE/{appVersion} KAS/{kasVersion} os/{platform} md/appVersion-{appVersion}
  */
 export const KIRO_USER_AGENT = `aws-sdk-js/3.0.0 KiroIDE/${KIRO_IDE_VERSION} KAS/${KIRO_KAS_VERSION} os/${KIRO_OS_PLATFORM} md/appVersion-${KIRO_IDE_VERSION}`;
+export const KIRO_CREATE_RESPONSE_USER_AGENT = `KiroIDE/${KIRO_IDE_VERSION} KAS/${KIRO_KAS_VERSION} os/${KIRO_OS_PLATFORM} md/appVersion-${KIRO_IDE_VERSION} acp-client/${KIRO_CLIENT_ATTRIBUTION}`;
 
 /**
  * Common default headers required by Kiro endpoints

@@ -630,5 +630,50 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
     assert.equal(failFastResult.ok, false);
     assert.equal(failFastResult.status, 429);
     assert.equal(failFastResult.error, "too many requests");
+
+    // 3-attempt strategy (1;max=3 -> 2;max=3 -> 3;max=3) matching Kiro IDE QClientRetryStrategy
+    const seenAttempts: string[] = [];
+    let seenUa = "";
+    let seenFallback = "";
+    const okAttempt3 = await executeKiroCreateResponse({
+      context: {
+        req: { headers: {}, body: {} } as any,
+        res: mockRes,
+        clientFormat: "openai",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "openai",
+        body: { stream: false, messages: [{ role: "user", content: "hi" }] },
+        requestId: "test_retry_attempt3",
+        startTime: Date.now(),
+      },
+      upstreamModel: "claude-opus-5.5",
+      region: "us-east-1",
+      headers: { Authorization: "Bearer test-token" },
+      effectiveProxy: "",
+      isStreaming: false,
+      retryDelayMs: 0,
+      fetchFn: async (_url: any, init: any) => {
+        const hdrs = init?.headers || {};
+        seenUa = hdrs["User-Agent"] || "";
+        seenFallback = hdrs["x-amzn-kiro-fallback"] || "";
+        seenAttempts.push(hdrs["x-amzn-kiro-attempt"]);
+        if (seenAttempts.length < 3) {
+          return new Response(JSON.stringify({ message: "rate_limit_exceeded" }), { status: 429 });
+        }
+        return new Response(
+          JSON.stringify({
+            id: "resp_3",
+            output: [{ type: "message", content: [{ type: "output_text", text: "Recovered on 3" }] }],
+            usage: { input_tokens: 5, output_tokens: 3 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      },
+    });
+
+    assert.equal(okAttempt3.ok, true);
+    assert.deepEqual(seenAttempts, ["1;max=3", "2;max=3", "3;max=3"]);
+    assert.equal(seenFallback, "0;max=0");
+    assert.ok(seenUa.startsWith("KiroIDE/") && seenUa.includes("acp-client/kiro-ide"));
   });
 });
