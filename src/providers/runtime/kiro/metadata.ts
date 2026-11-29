@@ -1,6 +1,6 @@
 import type { ProviderRegistryItem } from "../../core/types.js";
 import { models } from "./models.js";
-import { KIRO_USER_AGENT } from "./constants.js";
+import { KIRO_CREATE_RESPONSE_USER_AGENT, KIRO_DEFAULT_OPTOUT } from "./constants.js";
 
 export const metadata: ProviderRegistryItem = {
   quotaOrder: [
@@ -35,8 +35,9 @@ export const metadata: ProviderRegistryItem = {
   "defaultHeaders": {
     "Content-Type": "application/json",
     "Accept": "text/event-stream",
-    "User-Agent": KIRO_USER_AGENT,
-    "X-Amz-User-Agent": KIRO_USER_AGENT
+    "User-Agent": KIRO_CREATE_RESPONSE_USER_AGENT,
+    "x-amzn-kiro-origin": "AI_EDITOR",
+    "x-amzn-codewhisperer-optout": KIRO_DEFAULT_OPTOUT
   },
   "thinkingMode": "auto",
   "oauth": {

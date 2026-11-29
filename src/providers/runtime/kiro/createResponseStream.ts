@@ -40,6 +40,7 @@ export async function streamKiroCreateResponse(
   let clientDisconnected = false;
   const pendingRawChunks: string[] = [];
   const itemIdToToolIdx = new Map<string, number>();
+  const itemsWithArgsDelta = new Set<string>();
 
   const onClose = () => {
     clientDisconnected = true;
@@ -180,7 +181,10 @@ export async function streamKiroCreateResponse(
       hasOutputContent = true;
       commitHeaders();
       const idx = toolIdxCounter++;
-      if (ev.item.id) itemIdToToolIdx.set(ev.item.id, idx);
+      const itemKey = ev.item.id || ev.item.call_id;
+      if (itemKey) itemIdToToolIdx.set(itemKey, idx);
+      const inlineArgs = typeof ev.item.arguments === "string" ? ev.item.arguments : "";
+      if (inlineArgs && itemKey) itemsWithArgsDelta.add(itemKey);
       if (clientFormat !== "responses") {
         writeOpenAiOrAnthropicChunk({
           id: responseId,
@@ -196,7 +200,7 @@ export async function streamKiroCreateResponse(
                     index: idx,
                     id: ev.item.call_id || ev.item.id || `call_${Date.now()}_${idx}`,
                     type: "function",
-                    function: { name: ev.item.name || "", arguments: "" },
+                    function: { name: ev.item.name || "", arguments: inlineArgs },
                   },
                 ],
               },
@@ -209,6 +213,7 @@ export async function streamKiroCreateResponse(
       sawToolUse = true;
       hasOutputContent = true;
       commitHeaders();
+      if (ev.item_id) itemsWithArgsDelta.add(ev.item_id);
       const idx = (ev.item_id && itemIdToToolIdx.get(ev.item_id)) ?? 0;
       if (clientFormat !== "responses") {
         writeOpenAiOrAnthropicChunk({
@@ -224,6 +229,63 @@ export async function streamKiroCreateResponse(
             },
           ],
         });
+      }
+    } else if (evType === "response.output_item.done" && ev.item?.type === "function_call") {
+      const itemKey = ev.item.id || ev.item.call_id;
+      const doneArgs =
+        typeof ev.item.arguments === "string"
+          ? ev.item.arguments
+          : ev.item.arguments && typeof ev.item.arguments === "object"
+          ? JSON.stringify(ev.item.arguments)
+          : "";
+      if (doneArgs && (!itemKey || !itemsWithArgsDelta.has(itemKey))) {
+        sawToolUse = true;
+        hasOutputContent = true;
+        commitHeaders();
+        if (itemKey) itemsWithArgsDelta.add(itemKey);
+        if (clientFormat !== "responses") {
+          const existingIdx = itemKey ? itemIdToToolIdx.get(itemKey) : undefined;
+          if (existingIdx === undefined) {
+            const idx = toolIdxCounter++;
+            if (itemKey) itemIdToToolIdx.set(itemKey, idx);
+            writeOpenAiOrAnthropicChunk({
+              id: responseId,
+              object: "chat.completion.chunk",
+              created,
+              model: rawModel,
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: idx,
+                        id: ev.item.call_id || ev.item.id || `call_${Date.now()}_${idx}`,
+                        type: "function",
+                        function: { name: ev.item.name || "", arguments: doneArgs },
+                      },
+                    ],
+                  },
+                  finish_reason: null,
+                },
+              ],
+            });
+          } else {
+            writeOpenAiOrAnthropicChunk({
+              id: responseId,
+              object: "chat.completion.chunk",
+              created,
+              model: rawModel,
+              choices: [
+                {
+                  index: 0,
+                  delta: { tool_calls: [{ index: existingIdx, function: { arguments: doneArgs } }] },
+                  finish_reason: null,
+                },
+              ],
+            });
+          }
+        }
       }
     } else if (evType === "response.completed" || evType === "response.incomplete") {
       const u = ev.response?.usage;

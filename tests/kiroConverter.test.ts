@@ -676,4 +676,109 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
     assert.equal(seenFallback, "0;max=0");
     assert.ok(seenUa.startsWith("KiroIDE/") && seenUa.includes("acp-client/kiro-ide"));
   });
+
+  it("honors UI customHeaders overrides/disables and handles output_item.done tool arguments fallback", async () => {
+    const { executeKiro } = await import("../src/providers/runtime/kiro/executor.js");
+    const { executeKiroCreateResponse } = await import("../src/providers/runtime/kiro/createResponse.js");
+    const { metadata } = await import("../src/providers/runtime/kiro/metadata.js");
+
+    assert.equal(metadata.baseUrl, "https://runtime.us-east-1.kiro.dev/v1/responses");
+    assert.equal(metadata.defaultHeaders?.["x-amzn-kiro-origin"], "AI_EDITOR");
+    assert.equal(metadata.defaultHeaders?.["x-amzn-codewhisperer-optout"], "true");
+    assert.ok(metadata.defaultHeaders?.["User-Agent"]?.includes("acp-client/kiro-ide"));
+
+    let capturedHeaders: Record<string, string> = {};
+    const originalFetch = global.fetch;
+    global.fetch = (async (_url: any, init: any) => {
+      capturedHeaders = init?.headers || {};
+      return new Response(
+        JSON.stringify({
+          id: "resp_custom_hdr",
+          output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }],
+          usage: { input_tokens: 3, output_tokens: 1 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }) as any;
+
+    const makeRes = () => {
+      const chunks: string[] = [];
+      return {
+        chunks,
+        headersSent: false,
+        writableEnded: false,
+        destroyed: false,
+        setHeader() { this.headersSent = true; },
+        flushHeaders() {},
+        status() { return this; },
+        json() { return this; },
+        write(c: string) { chunks.push(c); return true; },
+        end() { this.writableEnded = true; },
+      };
+    };
+
+    try {
+      await executeKiro({
+        req: { headers: {}, body: {} } as any,
+        res: makeRes() as any,
+        clientFormat: "openai",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "openai",
+        provider: {
+          customHeaders: {
+            "User-Agent": "",
+            "x-amzn-kiro-origin": "CUSTOM_ORIGIN",
+          },
+        } as any,
+        account: {
+          id: "acc_hdr_test",
+          name: "hdr",
+          rawApiKey: "aoa_hdr",
+          providerSpecificData: { authMethod: "builder-id" },
+        } as any,
+        body: { stream: false, messages: [{ role: "user", content: "hi" }] },
+        requestId: "req_hdr_override",
+        startTime: Date.now(),
+      });
+
+      assert.equal(capturedHeaders["User-Agent"], undefined, "Empty customHeader must disable User-Agent");
+      assert.equal(capturedHeaders["x-amzn-kiro-origin"], "CUSTOM_ORIGIN", "Custom header must override default");
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    // Streaming tool call where arguments arrive only on output_item.done (no delta events)
+    const doneArgsSse = [
+      'data: {"type":"response.output_item.added","item":{"id":"fc_1","call_id":"call_done_1","type":"function_call","name":"read_file","arguments":""}}\n\n',
+      'data: {"type":"response.output_item.done","item":{"id":"fc_1","call_id":"call_done_1","type":"function_call","name":"read_file","arguments":"{\\"path\\":\\"a.ts\\"}"}}\n\n',
+      'data: {"type":"response.completed","response":{"id":"r_fc","status":"completed","usage":{"input_tokens":5,"output_tokens":4}}}\n\n',
+    ].join("");
+
+    const streamRes = makeRes();
+    const fcResult = await executeKiroCreateResponse({
+      context: {
+        req: { headers: {}, body: {} } as any,
+        res: streamRes as any,
+        clientFormat: "openai",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "openai",
+        body: { stream: true, messages: [{ role: "user", content: "read" }] },
+        requestId: "req_done_args",
+        startTime: Date.now(),
+      },
+      upstreamModel: "claude-opus-5.5",
+      region: "us-east-1",
+      headers: { Authorization: "Bearer test-token" },
+      effectiveProxy: "",
+      isStreaming: true,
+      retryDelayMs: 0,
+      fetchFn: async () =>
+        new Response(doneArgsSse, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    });
+
+    assert.equal(fcResult.ok, true);
+    const joined = streamRes.chunks.join("");
+    assert.ok(joined.includes('"name":"read_file"'));
+    assert.ok(joined.includes('{\\"path\\":\\"a.ts\\"}'));
+  });
 });

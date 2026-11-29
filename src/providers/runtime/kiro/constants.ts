@@ -60,3 +60,55 @@ export function extractKiroForwardHeaders(incomingHeaders?: Record<string, any>)
   }
   return forwarded;
 }
+
+export function getHeaderValue(
+  headers: Record<string, any> | undefined,
+  name: string
+): string | undefined {
+  if (!headers) return undefined;
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) {
+      if (v === undefined || v === null) return undefined;
+      return Array.isArray(v) ? String(v[0] ?? "") : String(v);
+    }
+  }
+  return undefined;
+}
+
+export function isHeaderExplicitlyDisabled(
+  customHeaders: Record<string, any> | undefined,
+  name: string
+): boolean {
+  if (!customHeaders) return false;
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(customHeaders)) {
+    if (k.toLowerCase() === target) {
+      return v === "" || v === null || v === undefined;
+    }
+  }
+  return false;
+}
+
+/**
+ * Applies header overrides case-insensitively; empty string / null disables the header.
+ */
+export function applyHeaderOverrides(
+  base: Record<string, string>,
+  overrides?: Record<string, any>
+): Record<string, string> {
+  const result: Record<string, string> = { ...base };
+  if (!overrides) return result;
+  for (const [k, v] of Object.entries(overrides)) {
+    const lower = k.toLowerCase();
+    for (const existing of Object.keys(result)) {
+      if (existing.toLowerCase() === lower) {
+        delete result[existing];
+      }
+    }
+    if (v !== "" && v !== null && v !== undefined) {
+      result[k] = Array.isArray(v) ? String(v[0] ?? "") : String(v);
+    }
+  }
+  return result;
+}

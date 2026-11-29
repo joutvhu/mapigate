@@ -28,6 +28,7 @@ import {
   KIRO_USER_AGENT,
   KIRO_CLIENT_ATTRIBUTION,
   KIRO_DEFAULT_OPTOUT,
+  applyHeaderOverrides,
   extractKiroForwardHeaders,
 } from "./constants.js";
 
@@ -103,18 +104,20 @@ export async function executeKiro(
   }
   const provCustomHeaders = (context.provider as any)?.customHeaders || {};
   const clientForwardHeaders = extractKiroForwardHeaders(context.req?.headers);
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/vnd.amazon.eventstream",
-    "User-Agent": KIRO_USER_AGENT,
-    "x-amz-user-agent": KIRO_USER_AGENT,
-    "x-amzn-kiro-agent-mode": "spec",
-    "x-amzn-kiro-client-attribution": KIRO_CLIENT_ATTRIBUTION,
-    "x-amzn-codewhisperer-optout": KIRO_DEFAULT_OPTOUT,
-    "x-amzn-codewhisperer-machine-id": "kiro-desktop",
-    ...provCustomHeaders,
-    ...clientForwardHeaders,
-  };
+  let headers: Record<string, string> = applyHeaderOverrides(
+    {
+      "Content-Type": "application/json",
+      Accept: "application/vnd.amazon.eventstream",
+      "User-Agent": KIRO_USER_AGENT,
+      "x-amz-user-agent": KIRO_USER_AGENT,
+      "x-amzn-kiro-agent-mode": "spec",
+      "x-amzn-kiro-client-attribution": KIRO_CLIENT_ATTRIBUTION,
+      "x-amzn-codewhisperer-optout": KIRO_DEFAULT_OPTOUT,
+      "x-amzn-codewhisperer-machine-id": "kiro-desktop",
+    },
+    provCustomHeaders
+  );
+  headers = applyHeaderOverrides(headers, clientForwardHeaders);
 
   if (bearerToken) {
     headers["Authorization"] = bearerToken.startsWith("Bearer ") ? bearerToken : `Bearer ${bearerToken}`;

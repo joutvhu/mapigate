@@ -11,6 +11,9 @@ import {
   KIRO_CREATE_RESPONSE_USER_AGENT,
   KIRO_DEFAULT_OPTOUT,
   KIRO_USER_AGENT,
+  applyHeaderOverrides,
+  getHeaderValue,
+  isHeaderExplicitlyDisabled,
 } from "./constants.js";
 import {
   type KiroCreateResponseMode,
@@ -77,20 +80,29 @@ export async function executeKiroCreateResponse(
   const url = buildKiroCreateResponseUrl(region);
   const payload = buildKiroCreateResponsePayload(body, upstreamModel, isStreaming, effectiveProfileArn);
 
-  const incomingUa = (headers["User-Agent"] || headers["user-agent"] || "").trim();
-  const effectiveUa =
-    !incomingUa || incomingUa === KIRO_USER_AGENT ? KIRO_CREATE_RESPONSE_USER_AGENT : incomingUa;
+  const provCustomHeaders = (context.provider as any)?.customHeaders || {};
+  const customUa = getHeaderValue(provCustomHeaders, "User-Agent");
+  const uaDisabled = isHeaderExplicitlyDisabled(provCustomHeaders, "User-Agent");
+  const incomingUa = (getHeaderValue(headers, "User-Agent") || "").trim();
+  const effectiveUa = uaDisabled
+    ? undefined
+    : customUa && customUa.trim()
+    ? customUa.trim()
+    : !incomingUa || incomingUa === KIRO_USER_AGENT
+    ? KIRO_CREATE_RESPONSE_USER_AGENT
+    : incomingUa;
 
-  const reqHeaders: Record<string, string> = {
+  let reqHeaders: Record<string, string> = {
     ...headers,
     "Content-Type": "application/json",
     Accept: isStreaming ? "text/event-stream" : "application/json",
-    "User-Agent": effectiveUa,
-    "x-amzn-kiro-origin": "AI_EDITOR",
-    "x-amzn-codewhisperer-optout": headers["x-amzn-codewhisperer-optout"] || KIRO_DEFAULT_OPTOUT,
-    "x-amzn-kiro-client-attribution": headers["x-amzn-kiro-client-attribution"] || KIRO_CLIENT_ATTRIBUTION,
-    "x-amzn-kiro-attempt": headers["x-amzn-kiro-attempt"] || "1;max=3",
-    "x-amzn-kiro-fallback": headers["x-amzn-kiro-fallback"] || "0;max=0",
+    ...(effectiveUa ? { "User-Agent": effectiveUa } : {}),
+    "x-amzn-kiro-origin": getHeaderValue(headers, "x-amzn-kiro-origin") || "AI_EDITOR",
+    "x-amzn-codewhisperer-optout": getHeaderValue(headers, "x-amzn-codewhisperer-optout") || KIRO_DEFAULT_OPTOUT,
+    "x-amzn-kiro-client-attribution":
+      getHeaderValue(headers, "x-amzn-kiro-client-attribution") || KIRO_CLIENT_ATTRIBUTION,
+    "x-amzn-kiro-attempt": getHeaderValue(headers, "x-amzn-kiro-attempt") || "1;max=3",
+    "x-amzn-kiro-fallback": getHeaderValue(headers, "x-amzn-kiro-fallback") || "0;max=0",
     ...(effectiveProfileArn ? { "x-amzn-kiro-profile": effectiveProfileArn } : {}),
   };
   delete reqHeaders["X-Amz-Target"];
@@ -100,6 +112,11 @@ export async function executeKiroCreateResponse(
   delete reqHeaders["x-amzn-codewhisperer-machine-id"];
   delete reqHeaders["x-amzn-codewhisperer-profile-arn"];
   delete reqHeaders["x-amzn-kiro-agent-mode"];
+
+  reqHeaders = applyHeaderOverrides(reqHeaders, provCustomHeaders);
+  if (effectiveUa === undefined) {
+    delete reqHeaders["User-Agent"];
+  }
 
   let upstreamRes = await fetchFn(
     url,
