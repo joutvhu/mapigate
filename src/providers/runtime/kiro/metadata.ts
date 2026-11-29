@@ -23,8 +23,9 @@ export const metadata: ProviderRegistryItem = {
   "deprecated": true,
   "deprecationNotice": "⚠️ Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.",
   "category": "free",
-  "baseUrl": "https://runtime.us-east-1.kiro.dev/generateAssistantResponse",
+  "baseUrl": "https://runtime.us-east-1.kiro.dev/v1/responses",
   "baseUrls": [
+    "https://runtime.us-east-1.kiro.dev/v1/responses",
     "https://runtime.us-east-1.kiro.dev/generateAssistantResponse",
     "https://codewhisperer.us-east-1.amazonaws.com/generateAssistantResponse",
     "https://q.us-east-1.amazonaws.com/generateAssistantResponse"
@@ -33,7 +34,7 @@ export const metadata: ProviderRegistryItem = {
   "format": "kiro",
   "defaultHeaders": {
     "Content-Type": "application/json",
-    "Accept": "application/vnd.amazon.eventstream",
+    "Accept": "text/event-stream",
     "User-Agent": KIRO_USER_AGENT,
     "X-Amz-User-Agent": KIRO_USER_AGENT
   },

@@ -45,6 +45,60 @@ export function clearKiroGarCooldown(accountKey?: string): void {
   }
 }
 
+/**
+ * Extracts retry delay in milliseconds from Kiro /v1/responses 429 headers or JSON body,
+ * matching Kiro IDE's `parseRetryAfterMsHeader` / `parseRetryAfterHeader` logic.
+ */
+export function parseKiroRetryAfterMs(
+  headers?: Headers | Record<string, string | string[] | undefined>,
+  bodyText?: string,
+  now = Date.now()
+): number | undefined {
+  const readHeader = (name: string): string | undefined => {
+    if (!headers) return undefined;
+    if (typeof (headers as Headers).get === "function") {
+      return (headers as Headers).get(name) ?? undefined;
+    }
+    const target = name.toLowerCase();
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === target) {
+        return Array.isArray(v) ? v[0] : v;
+      }
+    }
+    return undefined;
+  };
+
+  const kiroMsRaw = readHeader("x-amzn-kiro-ratelimit-retry-after")?.trim();
+  if (kiroMsRaw) {
+    const ms = Number(kiroMsRaw);
+    if (Number.isFinite(ms) && ms >= 0) return ms;
+  }
+
+  if (bodyText && bodyText.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(bodyText);
+      const bodyMs = parsed?.retryAfterMilliseconds;
+      if (typeof bodyMs === "number" && Number.isFinite(bodyMs) && bodyMs >= 0) {
+        return bodyMs;
+      }
+    } catch {}
+  }
+
+  const retryAfterRaw = readHeader("retry-after")?.trim();
+  if (retryAfterRaw) {
+    if (/^\d+(\.\d+)?$/.test(retryAfterRaw)) {
+      const secs = Number(retryAfterRaw);
+      if (Number.isFinite(secs) && secs >= 0) return Math.round(secs * 1000);
+    }
+    const parsedDate = Date.parse(retryAfterRaw);
+    if (Number.isFinite(parsedDate)) {
+      return Math.max(0, parsedDate - now);
+    }
+  }
+
+  return undefined;
+}
+
 export interface KiroCreateResponseMappedError {
   status: number;
   message: string;

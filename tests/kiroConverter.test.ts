@@ -573,4 +573,62 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
       global.fetch = originalFetch;
     }
   });
+
+  it("parses x-amzn-kiro-ratelimit-retry-after / retry-after and skips slow 429 inline retry", async () => {
+    const { parseKiroRetryAfterMs } = await import("../src/providers/runtime/kiro/createResponseConverter.js");
+    const { executeKiroCreateResponse } = await import("../src/providers/runtime/kiro/createResponse.js");
+
+    assert.equal(
+      parseKiroRetryAfterMs(new Headers({ "x-amzn-kiro-ratelimit-retry-after": "2200" })),
+      2200
+    );
+    assert.equal(parseKiroRetryAfterMs(new Headers({ "retry-after": "3" })), 3000);
+    assert.equal(
+      parseKiroRetryAfterMs(new Headers(), JSON.stringify({ retryAfterMilliseconds: 1800 })),
+      1800
+    );
+
+    // Long server hint (> 5000ms) skips inline retry and returns 429 immediately for Combo failover
+    let attempts = 0;
+    const mockRes: any = {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      setHeader() {},
+      flushHeaders() {},
+      status() { return this; },
+      json() { return this; },
+    };
+
+    const failFastResult = await executeKiroCreateResponse({
+      context: {
+        req: { headers: {}, body: {} } as any,
+        res: mockRes,
+        clientFormat: "openai",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "openai",
+        body: { stream: false, messages: [{ role: "user", content: "hi" }] },
+        requestId: "test_retry_after_long",
+        startTime: Date.now(),
+      },
+      upstreamModel: "claude-opus-5.5",
+      region: "us-east-1",
+      headers: { Authorization: "Bearer test-token" },
+      effectiveProxy: "",
+      isStreaming: false,
+      retryDelayMs: 10,
+      fetchFn: async () => {
+        attempts++;
+        return new Response("too many requests", {
+          status: 429,
+          headers: { "x-amzn-kiro-ratelimit-retry-after": "30000" },
+        });
+      },
+    });
+
+    assert.equal(attempts, 1, "Must NOT waste retry or stall when retry-after > 5000ms");
+    assert.equal(failFastResult.ok, false);
+    assert.equal(failFastResult.status, 429);
+    assert.equal(failFastResult.error, "too many requests");
+  });
 });

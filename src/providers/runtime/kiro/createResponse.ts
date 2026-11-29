@@ -11,6 +11,7 @@ import {
   type KiroCreateResponseMode,
   getKiroCreateResponseMode,
   isKiroUserRateExceeded,
+  parseKiroRetryAfterMs,
   buildKiroCreateResponseUrl,
   buildKiroCreateResponsePayload,
   responsesApiToOpenAiResponse,
@@ -110,21 +111,48 @@ export async function executeKiroCreateResponse(
     }
   }
 
-  // 1 retry after 1500ms if /v1/responses also returns 429 burst limit
+  // 1 retry on 429 burst limit, respecting x-amzn-kiro-ratelimit-retry-after / retry-after (capped at 5000ms)
+  const MAX_INLINE_RETRY_WAIT_MS = 5000;
+  let preReadErrText: string | null = null;
   if (!upstreamRes.ok && upstreamRes.status === 429) {
-    logger.warn("KIRO", `/v1/responses returned 429; retrying once after ${retryDelayMs}ms`);
-    if (retryDelayMs > 0) {
-      await new Promise((r) => setTimeout(r, retryDelayMs));
+    preReadErrText = await upstreamRes.text().catch(() => "");
+    const hintedMs = parseKiroRetryAfterMs(upstreamRes.headers, preReadErrText);
+    if (hintedMs !== undefined && hintedMs > MAX_INLINE_RETRY_WAIT_MS) {
+      logger.warn(
+        "KIRO",
+        `/v1/responses returned 429 (retry-after ${hintedMs}ms > ${MAX_INLINE_RETRY_WAIT_MS}ms); failing over immediately`
+      );
+    } else {
+      const waitMs =
+        retryDelayMs === 0
+          ? 0
+          : hintedMs !== undefined && hintedMs > 0
+          ? hintedMs
+          : retryDelayMs;
+      logger.warn(
+        "KIRO",
+        `/v1/responses returned 429; retrying once after ${waitMs}ms${
+          hintedMs !== undefined ? ` (server hint: ${hintedMs}ms)` : ""
+        }`
+      );
+      if (waitMs > 0) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+      preReadErrText = null;
+      const retryHeaders: Record<string, string> = {
+        ...reqHeaders,
+        "x-amzn-kiro-attempt": "2;max=3",
+      };
+      upstreamRes = await fetchFn(
+        url,
+        { method: "POST", headers: retryHeaders, body: JSON.stringify(payload) },
+        effectiveProxy
+      );
     }
-    upstreamRes = await fetchFn(
-      url,
-      { method: "POST", headers: reqHeaders, body: JSON.stringify(payload) },
-      effectiveProxy
-    );
   }
 
   if (!upstreamRes.ok) {
-    const errText = await upstreamRes.text().catch(() => "");
+    const errText = preReadErrText !== null ? preReadErrText : await upstreamRes.text().catch(() => "");
     return {
       ok: false,
       status: upstreamRes.status,

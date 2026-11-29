@@ -67,7 +67,7 @@ export class KiroProvider extends OpenAiCompatibleProvider {
     const provBase = (context.provider?.baseUrl || "").trim();
     if (provBase) return provBase;
 
-    return `https://runtime.${resolveKiroServiceRegion("runtime", region)}.kiro.dev/generateAssistantResponse`;
+    return `https://runtime.${resolveKiroServiceRegion("runtime", region)}.kiro.dev/v1/responses`;
   }
 
   public override async buildHeaders(context: ProviderRequestContext): Promise<Record<string, string>> {
