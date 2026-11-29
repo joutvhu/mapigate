@@ -15,7 +15,7 @@ import { executeUpstreamFetch } from "./proxyDispatcher.js";
 import { handleNonStreamingResponse, handleStreamingResponse } from "./responseHandlers.js";
 import { logger, LogSymbol, tagForSession } from "../../shared/logger.js";
 import { appendStructuredLog } from "../utils/consoleLogBuffer.js";
-import { sanitizeErrorMessage, sanitizeHeaders } from "../../shared/utils/errorSanitizer.js";
+import { sanitizeErrorMessage, sanitizeHeaders, formatUpstreamFetchError } from "../../shared/utils/errorSanitizer.js";
 import { applyReasoningReplayPolicy } from "../../core/caching/reasoningCache.js";
 import { extractConversationPrefixHash } from "../../core/caching/promptCacheAffinity.js";
 import { applyCacheControlPolicy } from "../../core/caching/cacheControlPolicy.js";
@@ -283,6 +283,29 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
       let customResult: ModelCallResult;
       try {
         customResult = await provider.execute(context, dispatchSingleModel);
+      } catch (execErr: any) {
+        if (abortController.signal.aborted || execErr?.name === "AbortError") {
+          customResult = {
+            ok: false,
+            status: 499,
+            error: "Client aborted request",
+            accountName: account?.name || account?.id,
+          };
+        } else {
+          const cleanExecErr = formatUpstreamFetchError(execErr);
+          logger.errorLine(
+            reqTag,
+            LogSymbol.ERROR,
+            `FETCH FAILED · ${provider.id}/${targetModel} · ${Date.now() - startTime}ms [req: ${requestId}]\n    ${cleanExecErr}`
+          );
+          customResult = {
+            ok: false,
+            status: 502,
+            error: cleanExecErr,
+            text: cleanExecErr,
+            accountName: account?.name || account?.id,
+          };
+        }
       } finally {
         if (typeof res?.removeListener === "function") {
           res.removeListener("close", onClientClose);
@@ -303,9 +326,17 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
         status: customResult.status, errorText: cleanErrText,
       });
 
-      if (resFailure.rateLimited && account) {
-        const cdMs = resFailure.cooldownMs || 60_000;
-        if (tryFailover(targetProviderId, account, customResult.status, cdMs, triedAccountIds, targetModel, reqTag, true, prefixHash || undefined, sessionId)) {
+      const shouldFailover =
+        !res?.headersSent &&
+        (resFailure.rateLimited ||
+          customResult.status >= 500 ||
+          customResult.status === 401 ||
+          customResult.status === 403 ||
+          customResult.status === 404);
+
+      if (shouldFailover && account) {
+        const cdMs = resFailure.cooldownMs || (resFailure.rateLimited ? 60_000 : 5000);
+        if (tryFailover(targetProviderId, account, customResult.status, cdMs, triedAccountIds, targetModel, reqTag, true, prefixHash || undefined, sessionId, targetTag)) {
           lastFailureResult = { ...customResult, error: cleanErrText, text: cleanErrText };
           continue;
         }
@@ -449,8 +480,7 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
         };
       }
 
-      const errMsg = fetchErr?.message || String(fetchErr);
-      const cleanErrText = sanitizeErrorMessage(errMsg);
+      const cleanErrText = formatUpstreamFetchError(fetchErr);
       recordResilienceFailure({
         providerId: targetProviderId,
         accountId: account?.id,
@@ -507,7 +537,8 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
             reqTag,
             false,
             prefixHash || undefined,
-            sessionId
+            sessionId,
+            targetTag
           )
         ) {
           lastFailureResult = { ok: false, status: 502, text: cleanErrText, error: cleanErrText, accountName: account?.name || account?.id };
@@ -673,7 +704,7 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
 
       if ((resFailure.rateLimited || nonStreamRes.status === 429 || nonStreamRes.status === 503) && account) {
         const cdMs = resFailure.cooldownMs || 60_000;
-        if (tryFailover(targetProviderId, account, nonStreamRes.status, cdMs, triedAccountIds, targetModel, reqTag, true, prefixHash || undefined, sessionId)) {
+        if (tryFailover(targetProviderId, account, nonStreamRes.status, cdMs, triedAccountIds, targetModel, reqTag, true, prefixHash || undefined, sessionId, targetTag)) {
           lastFailureResult = { ...nonStreamRes, error: cleanErrText, text: cleanErrText };
           continue;
         }

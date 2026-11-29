@@ -1,6 +1,7 @@
 import { detectRequiredCapabilities } from "../../../core/router/capacityAdapter.js";
 import { isZeroContentResponse } from "../../../core/adapters/helpers/zeroContentCheck.js";
 import { logger } from "../../../shared/logger.js";
+import { formatUpstreamFetchError } from "../../../shared/utils/errorSanitizer.js";
 import {
   getRotatedModels,
   reorderByCapabilities,
@@ -184,7 +185,7 @@ export async function handleFallbackChat(options: FallbackChatOptions): Promise<
       const durationMs = Date.now() - startTime;
       recordComboModelResult(modelStr, false, durationMs);
       lastStatus = 500;
-      lastError = err.message || String(err);
+      lastError = formatUpstreamFetchError(err);
       log.warn(`[COMBO:Fallback] Model ${modelStr} threw exception: ${lastError}`);
     }
   }

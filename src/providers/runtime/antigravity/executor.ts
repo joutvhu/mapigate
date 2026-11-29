@@ -11,6 +11,8 @@ import {
 import { logger, LogSymbol, formatDoneLine } from "../../../shared/logger.js";
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
 import { AccountModelRepository } from "../../../storage/repositories/accountModelRepo.js";
+import { SettingsRepository } from "../../../storage/repositories/settingsRepo.js";
+import { formatUpstreamFetchError } from "../../../shared/utils/errorSanitizer.js";
 import {
   isFixedVariantModel,
   resolveEffectiveEffort,
@@ -471,14 +473,78 @@ export async function executeAntigravity(
     Accept: isStreaming ? "text/event-stream" : "application/json",
   };
 
-  const effectiveProxy = (context.provider?.proxyUrl && context.provider.proxyUrl.trim()) || "";
+  let globalProxyUrl = "";
+  try {
+    globalProxyUrl = SettingsRepository.getEndpointSettings().proxyUrl?.trim() || "";
+  } catch {}
+  const effectiveProxy = (context.provider?.proxyUrl && context.provider.proxyUrl.trim()) || globalProxyUrl;
+
+  const upstreamTimeoutMs = Number(process.env.MAPIGATE_UPSTREAM_TIMEOUT_MS) || 180_000;
+  const effectiveTimeoutMs = isStreaming
+    ? Math.max(upstreamTimeoutMs, 1_800_000)
+    : upstreamTimeoutMs;
+  const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
+  const clientSignal = context.abortController?.signal;
+  const combinedSignal =
+    clientSignal && (AbortSignal as any).any
+      ? (AbortSignal as any).any([clientSignal, timeoutSignal])
+      : clientSignal || timeoutSignal;
+
+  const dispatchFetch = async (
+    payload: any
+  ): Promise<{ response?: globalThis.Response; errorResult?: ModelCallResult }> => {
+    try {
+      const response = await executeUpstreamFetch(
+        targetUrl,
+        { method: "POST", headers, body: JSON.stringify(payload), signal: combinedSignal },
+        effectiveProxy
+      );
+      return { response };
+    } catch (fetchErr: any) {
+      if (timeoutSignal.aborted) {
+        return {
+          errorResult: {
+            ok: false,
+            status: 504,
+            error: `Upstream gateway timeout after ${upstreamTimeoutMs / 1000}s`,
+            accountName: accountLabel,
+          },
+        };
+      }
+      if (clientSignal?.aborted) {
+        return {
+          errorResult: {
+            ok: false,
+            status: 499,
+            error: "Client aborted request",
+            accountName: accountLabel,
+          },
+        };
+      }
+      const cleanErr = formatUpstreamFetchError(fetchErr);
+      logger.errorLine(
+        reqTag,
+        LogSymbol.ERROR,
+        `FETCH FAILED · antigravity/${targetModel} · ${Date.now() - startTime}ms [req: ${requestId}]\n    ${cleanErr}`
+      );
+      return {
+        errorResult: {
+          ok: false,
+          status: 502,
+          error: cleanErr,
+          text: cleanErr,
+          accountName: accountLabel,
+        },
+      };
+    }
+  };
 
   // 5. Upstream Dispatch
-  let upstreamRes = await executeUpstreamFetch(
-    targetUrl,
-    { method: "POST", headers, body: JSON.stringify(envelope) },
-    effectiveProxy
-  );
+  const initialDispatch = await dispatchFetch(envelope);
+  if (initialDispatch.errorResult || !initialDispatch.response) {
+    return initialDispatch.errorResult!;
+  }
+  let upstreamRes = initialDispatch.response;
 
   // 401 / 403 Auth Retry
   if (!upstreamRes.ok && (upstreamRes.status === 401 || upstreamRes.status === 403) && providerInstance.handleAuthRefresh) {
@@ -488,11 +554,11 @@ export async function executeAntigravity(
       if (refreshedCreds?.accessToken) {
         await upstreamRes.body?.cancel().catch(() => {});
         headers.Authorization = `Bearer ${refreshedCreds.accessToken}`;
-        upstreamRes = await executeUpstreamFetch(
-          targetUrl,
-          { method: "POST", headers, body: JSON.stringify(envelope) },
-          effectiveProxy
-        );
+        const authRetryDispatch = await dispatchFetch(envelope);
+        if (authRetryDispatch.errorResult || !authRetryDispatch.response) {
+          return authRetryDispatch.errorResult!;
+        }
+        upstreamRes = authRetryDispatch.response;
       }
     }
   }
@@ -506,11 +572,11 @@ export async function executeAntigravity(
           "Bare 429 RESOURCE_EXHAUSTED prompt rejection detected; retrying once with systemInstruction moved into first user turn"
         );
         const retryEnvelope = moveSystemInstructionToFirstUserTurn(envelope);
-        upstreamRes = await executeUpstreamFetch(
-          targetUrl,
-          { method: "POST", headers, body: JSON.stringify(retryEnvelope) },
-          effectiveProxy
-        );
+        const bare429Dispatch = await dispatchFetch(retryEnvelope);
+        if (bare429Dispatch.errorResult || !bare429Dispatch.response) {
+          return bare429Dispatch.errorResult!;
+        }
+        upstreamRes = bare429Dispatch.response;
         if (!upstreamRes.ok) {
           const retryErrText = await upstreamRes.text().catch(() => "");
           if (isBare429PromptRejection(upstreamRes.status, retryErrText)) {

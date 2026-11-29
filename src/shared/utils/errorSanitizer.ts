@@ -75,6 +75,48 @@ export function sanitizeErrorMessage(message: unknown): string {
 }
 
 /**
+ * Formats an upstream fetch/network error with its underlying `cause` (code, message,
+ * or AggregateError inner errors) and sanitizes sensitive paths/tokens before logging.
+ */
+export function formatUpstreamFetchError(err: unknown): string {
+  if (err === null || err === undefined) return "Unknown upstream fetch error";
+  const baseMsg = err instanceof Error ? err.message || err.name : String(err);
+  const cause = (err as any)?.cause;
+  if (!cause || typeof cause !== "object") {
+    return sanitizeErrorMessage(baseMsg);
+  }
+
+  const parts: string[] = [];
+  const causeCode = typeof cause.code === "string" ? cause.code.trim() : "";
+  const causeMsg = typeof cause.message === "string" ? cause.message.trim() : "";
+
+  if (causeCode && !baseMsg.includes(causeCode)) {
+    parts.push(causeCode);
+  }
+  if (causeMsg && causeMsg !== baseMsg && !baseMsg.includes(causeMsg)) {
+    parts.push(causeMsg);
+  }
+  if (Array.isArray(cause.errors) && cause.errors.length > 0) {
+    const inner = cause.errors
+      .slice(0, 3)
+      .map((e: any) => {
+        const c = typeof e?.code === "string" ? e.code.trim() : "";
+        const m = typeof e?.message === "string" ? e.message.trim() : "";
+        if (c && m && !m.includes(c)) return `${c}: ${m}`;
+        return c || m;
+      })
+      .filter(Boolean);
+    if (inner.length > 0) {
+      parts.push(inner.join("; "));
+    }
+  }
+
+  const detail = parts.join(": ");
+  const combined = detail ? `${baseMsg} (${detail})` : baseMsg;
+  return sanitizeErrorMessage(combined);
+}
+
+/**
  * Deeply sanitize an error object, Error instance, or array.
  * Recursively redacts credentials and filesystem paths from string values.
  */
