@@ -483,6 +483,19 @@ export async function executeAntigravity(
   const effectiveTimeoutMs = isStreaming
     ? Math.max(upstreamTimeoutMs, 1_800_000)
     : upstreamTimeoutMs;
+  // Antigravity Go backend (`newCloudCodeTransport` / `openSSEStreamLeg`) strips HTTP/2 ("h2")
+  // in TLS ALPN to force HTTP/1.1, sets ResponseHeaderTimeout=0, and uses a 600s stream idle timeout.
+  const hasExplicitHeadersTimeoutEnv =
+    process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS !== undefined &&
+    process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS.trim() !== "";
+  const antigravityStreamTimeoutMs = Math.max(600_000, upstreamTimeoutMs);
+  const headersTimeoutMs = hasExplicitHeadersTimeoutEnv
+    ? undefined
+    : isStreaming
+      ? antigravityStreamTimeoutMs
+      : effectiveTimeoutMs;
+  const bodyTimeoutMs = isStreaming ? antigravityStreamTimeoutMs : effectiveTimeoutMs;
+
   const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
   const clientSignal = context.abortController?.signal;
   const combinedSignal =
@@ -496,7 +509,15 @@ export async function executeAntigravity(
     try {
       const response = await executeUpstreamFetch(
         targetUrl,
-        { method: "POST", headers, body: JSON.stringify(payload), signal: combinedSignal },
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+          signal: combinedSignal,
+          allowH2: false,
+          ...(headersTimeoutMs !== undefined ? { headersTimeoutMs } : {}),
+          bodyTimeoutMs,
+        },
         effectiveProxy
       );
       return { response };
@@ -506,7 +527,7 @@ export async function executeAntigravity(
           errorResult: {
             ok: false,
             status: 504,
-            error: `Upstream gateway timeout after ${upstreamTimeoutMs / 1000}s`,
+            error: `Upstream gateway timeout after ${effectiveTimeoutMs / 1000}s`,
             accountName: accountLabel,
           },
         };

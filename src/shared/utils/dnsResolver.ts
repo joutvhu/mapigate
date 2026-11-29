@@ -22,6 +22,11 @@ export const DEFAULT_KEEPALIVE_TIMEOUT_MS = 4 * 1000;
 export const FRESH_RETRY_KEEPALIVE_TIMEOUT_MS = 1;
 export const DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS = 120 * 1000;
 
+export function resolveUpstreamAllowH2(): boolean {
+  const raw = String(process.env.MAPIGATE_UPSTREAM_ALLOW_H2 ?? "").trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on";
+}
+
 export function resolveKeepAliveTimeouts(): { keepAliveTimeout: number; keepAliveMaxTimeout: number } {
   const raw = Number(process.env.MAPIGATE_FETCH_KEEPALIVE_TIMEOUT_MS);
   const timeout = Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_KEEPALIVE_TIMEOUT_MS;
@@ -102,16 +107,30 @@ export function publicDnsLookup(
     });
 }
 
-let publicDnsAgentInstance: UndiciAgent | null = null;
-let publicDnsFreshAgentInstance: UndiciAgent | null = null;
+const MAX_PUBLIC_DNS_AGENTS = 50;
+const publicDnsAgents = new Map<string, UndiciAgent>();
 
-function createPublicDnsAgent(keepAliveTimeout: number, keepAliveMaxTimeout: number): UndiciAgent {
+export interface PublicDnsAgentOptions {
+  forceFreshSocket?: boolean;
+  headersTimeoutMs?: number;
+  bodyTimeoutMs?: number;
+  allowH2?: boolean;
+}
+
+function createPublicDnsAgent(
+  keepAliveTimeout: number,
+  keepAliveMaxTimeout: number,
+  headersTimeout: number,
+  bodyTimeout?: number,
+  allowH2 = resolveUpstreamAllowH2()
+): UndiciAgent {
   const { resolve4 } = getResolver();
-  const headersTimeout = resolveUpstreamHeadersTimeoutMs();
   return new UndiciAgent({
     keepAliveTimeout,
     keepAliveMaxTimeout,
     headersTimeout,
+    ...(bodyTimeout !== undefined ? { bodyTimeout } : {}),
+    allowH2,
     connect: {
       ...EYEBALLS_CONNECT,
       ecdhCurve: TLS_ECDH_CURVE,
@@ -141,35 +160,58 @@ function createPublicDnsAgent(keepAliveTimeout: number, keepAliveMaxTimeout: num
 /**
  * Returns an undici Agent that resolves DNS via public resolvers,
  * completely avoiding local hosts file redirections (e.g. 127.0.0.1 for MITM tools),
- * with capped keep-alive TTL and DPI-safe TLS curve options.
+ * with capped keep-alive TTL, HTTP/1.1 default (allowH2=false unless enabled),
+ * and DPI-safe TLS curve options.
  */
-export function getPublicDnsAgent(options?: { forceFreshSocket?: boolean }): UndiciAgent {
-  if (options?.forceFreshSocket) {
-    if (!publicDnsFreshAgentInstance) {
-      publicDnsFreshAgentInstance = createPublicDnsAgent(
-        FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
-        FRESH_RETRY_KEEPALIVE_TIMEOUT_MS
-      );
-    }
-    return publicDnsFreshAgentInstance;
+export function getPublicDnsAgent(options?: PublicDnsAgentOptions): UndiciAgent {
+  const forceFresh = options?.forceFreshSocket === true;
+  const { keepAliveTimeout, keepAliveMaxTimeout } = forceFresh
+    ? {
+        keepAliveTimeout: FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
+        keepAliveMaxTimeout: FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
+      }
+    : resolveKeepAliveTimeouts();
+  const headersTimeout = options?.headersTimeoutMs ?? resolveUpstreamHeadersTimeoutMs();
+  const bodyTimeout = options?.bodyTimeoutMs;
+  const allowH2 = options?.allowH2 ?? resolveUpstreamAllowH2();
+
+  const key = `${forceFresh ? "fresh" : "pooled"}::${keepAliveTimeout}::${keepAliveMaxTimeout}::${headersTimeout}::${bodyTimeout ?? "default"}::${allowH2 ? "h2" : "h1"}`;
+  const existing = publicDnsAgents.get(key);
+  if (existing) {
+    publicDnsAgents.delete(key);
+    publicDnsAgents.set(key, existing);
+    return existing;
   }
 
-  if (!publicDnsAgentInstance) {
-    const { keepAliveTimeout, keepAliveMaxTimeout } = resolveKeepAliveTimeouts();
-    publicDnsAgentInstance = createPublicDnsAgent(keepAliveTimeout, keepAliveMaxTimeout);
+  if (publicDnsAgents.size >= MAX_PUBLIC_DNS_AGENTS) {
+    const oldestKey = publicDnsAgents.keys().next().value;
+    if (oldestKey) {
+      const oldAgent = publicDnsAgents.get(oldestKey);
+      publicDnsAgents.delete(oldestKey);
+      try {
+        void Promise.resolve(oldAgent?.close?.()).catch(() => {});
+      } catch {}
+    }
   }
-  return publicDnsAgentInstance;
+
+  const agent = createPublicDnsAgent(
+    keepAliveTimeout,
+    keepAliveMaxTimeout,
+    headersTimeout,
+    bodyTimeout,
+    allowH2
+  );
+  publicDnsAgents.set(key, agent);
+  return agent;
 }
 
 export function clearPublicDnsAgents(): void {
-  for (const agent of [publicDnsAgentInstance, publicDnsFreshAgentInstance]) {
+  for (const agent of publicDnsAgents.values()) {
     try {
-      agent?.destroy?.();
-      agent?.close?.();
+      void Promise.resolve(agent?.close?.()).catch(() => {});
     } catch {}
   }
-  publicDnsAgentInstance = null;
-  publicDnsFreshAgentInstance = null;
+  publicDnsAgents.clear();
 }
 
 const initialGlobalFetch = globalThis.fetch;

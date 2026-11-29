@@ -6,6 +6,7 @@ import {
   clearPublicDnsAgents,
   getPublicDnsAgent,
   resolveKeepAliveTimeouts,
+  resolveUpstreamAllowH2,
   resolveUpstreamHeadersTimeoutMs,
 } from "../../shared/utils/dnsResolver.js";
 import { isMitmHost } from "../../mitm/toolsHelper.js";
@@ -57,11 +58,20 @@ export function isStaleSocketError(error: any): boolean {
   return STALE_SOCKET_ERROR_SUBSTRINGS.some((sub) => msg.includes(sub));
 }
 
+export interface DispatcherOptions {
+  headersTimeoutMs?: number;
+  bodyTimeoutMs?: number;
+  allowH2?: boolean;
+}
+
 function buildDirectAgent(
   key: string,
   insecure: boolean,
   keepAliveTimeout: number,
-  keepAliveMaxTimeout: number
+  keepAliveMaxTimeout: number,
+  headersTimeout: number,
+  bodyTimeout?: number,
+  allowH2 = resolveUpstreamAllowH2()
 ): UndiciAgent {
   const cached = directDispatchers.get(key);
   if (cached) {
@@ -87,30 +97,56 @@ function buildDirectAgent(
     },
     keepAliveTimeout,
     keepAliveMaxTimeout,
-    headersTimeout: resolveUpstreamHeadersTimeoutMs(),
+    headersTimeout,
+    ...(bodyTimeout !== undefined ? { bodyTimeout } : {}),
+    allowH2,
   });
   directDispatchers.set(key, agent);
   return agent;
 }
 
-export function getDirectDispatcher(insecure = false): UndiciAgent {
+export function getDirectDispatcher(insecure = false, options?: DispatcherOptions): UndiciAgent {
   const { keepAliveTimeout, keepAliveMaxTimeout } = resolveKeepAliveTimeouts();
-  const key = `direct::${insecure ? "insecure" : "secure"}::${keepAliveTimeout}::${keepAliveMaxTimeout}`;
-  return buildDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout);
+  const headersTimeout = options?.headersTimeoutMs ?? resolveUpstreamHeadersTimeoutMs();
+  const bodyTimeout = options?.bodyTimeoutMs;
+  const allowH2 = options?.allowH2 ?? resolveUpstreamAllowH2();
+  const key = `direct::${insecure ? "insecure" : "secure"}::${keepAliveTimeout}::${keepAliveMaxTimeout}::${headersTimeout}::${bodyTimeout ?? "default"}::${allowH2 ? "h2" : "h1"}`;
+  return buildDirectAgent(
+    key,
+    insecure,
+    keepAliveTimeout,
+    keepAliveMaxTimeout,
+    headersTimeout,
+    bodyTimeout,
+    allowH2
+  );
 }
 
-export function getFreshRetryDispatcher(insecure = false): UndiciAgent {
-  const key = `fresh::${insecure ? "insecure" : "secure"}`;
+export function getFreshRetryDispatcher(insecure = false, options?: DispatcherOptions): UndiciAgent {
+  const headersTimeout = options?.headersTimeoutMs ?? resolveUpstreamHeadersTimeoutMs();
+  const bodyTimeout = options?.bodyTimeoutMs;
+  const allowH2 = options?.allowH2 ?? resolveUpstreamAllowH2();
+  const key = `fresh::${insecure ? "insecure" : "secure"}::${headersTimeout}::${bodyTimeout ?? "default"}::${allowH2 ? "h2" : "h1"}`;
   return buildDirectAgent(
     key,
     insecure,
     FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
-    FRESH_RETRY_KEEPALIVE_TIMEOUT_MS
+    FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
+    headersTimeout,
+    bodyTimeout,
+    allowH2
   );
 }
 
-export function getProxyDispatcher(proxyUrl: string, insecure = false): ProxyAgent {
-  const key = `${proxyUrl}::${insecure ? "insecure" : "secure"}`;
+export function getProxyDispatcher(
+  proxyUrl: string,
+  insecure = false,
+  options?: DispatcherOptions
+): ProxyAgent {
+  const headersTimeout = options?.headersTimeoutMs ?? resolveUpstreamHeadersTimeoutMs();
+  const bodyTimeout = options?.bodyTimeoutMs;
+  const allowH2 = options?.allowH2 ?? resolveUpstreamAllowH2();
+  const key = `${proxyUrl}::${insecure ? "insecure" : "secure"}::${headersTimeout}::${bodyTimeout ?? "default"}::${allowH2 ? "h2" : "h1"}`;
   let dispatcher = proxyDispatchers.get(key);
   if (!dispatcher) {
     if (proxyDispatchers.size >= MAX_PROXY_DISPATCHERS) {
@@ -125,7 +161,9 @@ export function getProxyDispatcher(proxyUrl: string, insecure = false): ProxyAge
     }
     dispatcher = new ProxyAgent({
       uri: proxyUrl,
-      headersTimeout: resolveUpstreamHeadersTimeoutMs(),
+      headersTimeout,
+      ...(bodyTimeout !== undefined ? { bodyTimeout } : {}),
+      allowH2,
       connect: { ...EYEBALLS_CONNECT },
       requestTls: {
         ecdhCurve: TLS_ECDH_CURVE,
@@ -143,6 +181,9 @@ export function getProxyDispatcher(proxyUrl: string, insecure = false): ProxyAge
 export type UpstreamFetchOptions = RequestInit & {
   dispatcher?: any;
   forceFreshSocket?: boolean;
+  headersTimeoutMs?: number;
+  bodyTimeoutMs?: number;
+  allowH2?: boolean;
 };
 
 async function performSingleUpstreamFetch(
@@ -151,7 +192,18 @@ async function performSingleUpstreamFetch(
   proxyUrl?: string,
   forceFreshSocket = false
 ): Promise<globalThis.Response> {
-  const { forceFreshSocket: _ignored, ...fetchOpts } = options || {};
+  const {
+    forceFreshSocket: _ignored,
+    headersTimeoutMs,
+    bodyTimeoutMs,
+    allowH2,
+    ...fetchOpts
+  } = options || {};
+  const dispatcherOptions: DispatcherOptions = {
+    ...(headersTimeoutMs !== undefined ? { headersTimeoutMs } : {}),
+    ...(bodyTimeoutMs !== undefined ? { bodyTimeoutMs } : {}),
+    ...(allowH2 !== undefined ? { allowH2 } : {}),
+  };
 
   // If globalThis.fetch was mocked (e.g. in unit tests), honor the mock
   if (globalThis.fetch !== defaultGlobalFetch && !proxyUrl && !fetchOpts.dispatcher) {
@@ -160,7 +212,7 @@ async function performSingleUpstreamFetch(
 
   const effectiveProxy = proxyUrl?.trim();
   if (effectiveProxy) {
-    const dispatcher = getProxyDispatcher(effectiveProxy);
+    const dispatcher = getProxyDispatcher(effectiveProxy, false, dispatcherOptions);
     return (await (undiciFetch as any)(url, { ...fetchOpts, dispatcher })) as globalThis.Response;
   }
 
@@ -174,11 +226,13 @@ async function performSingleUpstreamFetch(
   } catch {}
 
   if (isMitmHost(hostname)) {
-    const publicAgent = getPublicDnsAgent({ forceFreshSocket });
+    const publicAgent = getPublicDnsAgent({ forceFreshSocket, ...dispatcherOptions });
     return (await (undiciFetch as any)(url, { ...fetchOpts, dispatcher: publicAgent })) as globalThis.Response;
   }
 
-  const directDispatcher = forceFreshSocket ? getFreshRetryDispatcher(false) : getDirectDispatcher(false);
+  const directDispatcher = forceFreshSocket
+    ? getFreshRetryDispatcher(false, dispatcherOptions)
+    : getDirectDispatcher(false, dispatcherOptions);
   return (await (undiciFetch as any)(url, { ...fetchOpts, dispatcher: directDispatcher })) as globalThis.Response;
 }
 
@@ -211,16 +265,14 @@ export async function executeUpstreamFetch(
 export function clearProxyDispatchers(): void {
   for (const dispatcher of proxyDispatchers.values()) {
     try {
-      (dispatcher as any)?.destroy?.();
-      (dispatcher as any)?.close?.();
+      void Promise.resolve((dispatcher as any)?.close?.()).catch(() => {});
     } catch {}
   }
   proxyDispatchers.clear();
 
   for (const agent of directDispatchers.values()) {
     try {
-      agent?.destroy?.();
-      agent?.close?.();
+      void Promise.resolve(agent?.close?.()).catch(() => {});
     } catch {}
   }
   directDispatchers.clear();

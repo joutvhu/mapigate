@@ -1,7 +1,19 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { executeUpstreamFetch, isStaleSocketError } from "../src/server/proxy/proxyDispatcher.js";
-import { resolveUpstreamHeadersTimeoutMs, DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS } from "../src/shared/utils/dnsResolver.js";
+import {
+  executeUpstreamFetch,
+  getDirectDispatcher,
+  getProxyDispatcher,
+  isStaleSocketError,
+  clearProxyDispatchers,
+} from "../src/server/proxy/proxyDispatcher.js";
+import {
+  resolveUpstreamAllowH2,
+  resolveUpstreamHeadersTimeoutMs,
+  DEFAULT_UPSTREAM_HEADERS_TIMEOUT_MS,
+  getPublicDnsAgent,
+  clearPublicDnsAgents,
+} from "../src/shared/utils/dnsResolver.js";
 import { isMitmHost } from "../src/mitm/toolsHelper.js";
 
 describe("ProxyDispatcher - DNS Bypass for Intercepted Hosts", () => {
@@ -116,6 +128,64 @@ describe("ProxyDispatcher - DNS Bypass for Intercepted Hosts", () => {
       } else {
         process.env.MAPIGATE_UPSTREAM_HEADERS_TIMEOUT_MS = prev;
       }
+    }
+  });
+
+  it("defaults allowH2 to false across upstream dispatchers and honors MAPIGATE_UPSTREAM_ALLOW_H2", async () => {
+    const prevAllowH2 = process.env.MAPIGATE_UPSTREAM_ALLOW_H2;
+    try {
+      delete process.env.MAPIGATE_UPSTREAM_ALLOW_H2;
+      assert.equal(resolveUpstreamAllowH2(), false);
+
+      process.env.MAPIGATE_UPSTREAM_ALLOW_H2 = "1";
+      assert.equal(resolveUpstreamAllowH2(), true);
+
+      delete process.env.MAPIGATE_UPSTREAM_ALLOW_H2;
+
+      const agAgent = getPublicDnsAgent({ headersTimeoutMs: 600_000, bodyTimeoutMs: 600_000, allowH2: false });
+      const defaultAgent = getPublicDnsAgent();
+      assert.notEqual(agAgent, defaultAgent, "Custom Antigravity timeout agent must not collide with default agent");
+
+      const directDefault = getDirectDispatcher(false);
+      const directCustom = getDirectDispatcher(false, { headersTimeoutMs: 600_000, allowH2: false });
+      assert.notEqual(directCustom, directDefault);
+
+      const proxyDefault = getProxyDispatcher("http://127.0.0.1:8888", false);
+      const proxyCustom = getProxyDispatcher("http://127.0.0.1:8888", false, {
+        headersTimeoutMs: 600_000,
+        allowH2: false,
+      });
+      assert.notEqual(proxyCustom, proxyDefault);
+
+      const originalFetch = globalThis.fetch;
+      let capturedInit: any;
+      globalThis.fetch = (async (_url: any, init?: any) => {
+        capturedInit = init;
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch;
+
+      try {
+        await executeUpstreamFetch("https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          body: "{}",
+          headersTimeoutMs: 600_000,
+          bodyTimeoutMs: 600_000,
+          allowH2: false,
+        });
+        assert.equal("headersTimeoutMs" in capturedInit, false);
+        assert.equal("bodyTimeoutMs" in capturedInit, false);
+        assert.equal("allowH2" in capturedInit, false);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    } finally {
+      if (prevAllowH2 === undefined) {
+        delete process.env.MAPIGATE_UPSTREAM_ALLOW_H2;
+      } else {
+        process.env.MAPIGATE_UPSTREAM_ALLOW_H2 = prevAllowH2;
+      }
+      clearProxyDispatchers();
+      clearPublicDnsAgents();
     }
   });
 });
