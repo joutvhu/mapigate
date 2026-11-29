@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.6.6] - 2026-11-29
+
+### Features
+
+#### Kiro `/v1/responses` Routing, Headers & Resilience
+- **Default `/v1/responses` Endpoint & Routing**: Switched Kiro's default `baseUrl` and `Accept` header to `/v1/responses` (`text/event-stream`), routed `runtime.*.kiro.dev` endpoints directly to `/v1/responses` in `auto` mode while preserving `/generateAssistantResponse` for `external_idp` accounts, and added a 10-minute per-account GAR cooldown cache (`isKiroGarInCooldown`, `markKiroGarRateLimited`, `clearKiroGarCooldown`) on 429 `USER_REQUEST_RATE_EXCEEDED`.
+- **Headers, Custom Overrides & Payload Forwarding**: Added `x-amzn-codewhisperer-optout`, `x-amzn-kiro-client-attribution`, `x-amzn-kiro-attempt`, `x-amzn-kiro-fallback`, and `KIRO_CREATE_RESPONSE_USER_AGENT` headers, stripped legacy `x-amz-*` / `x-amzn-*` headers, added case-insensitive `customHeaders` override and `User-Agent` disablement helpers in `constants.ts`, and forwarded `metadata`, `reasoning`, and `reasoning_effort` fields.
+- **429 Retry-After, Auth Refresh & Tool Calls**: Added `parseKiroRetryAfterMs` with up to 3 retry attempts (skipping inline retries exceeding `5000ms`), automatic token refresh and retry on 401/403, `profileArn` persistence during token refresh, `mapKiroCreateResponseError` for in-band SSE error mapping, and inline/fallback `function_call` argument handling in `streamKiroCreateResponse`.
+
+#### Daemon & Cross-Platform Autostart
+- **Boot Wrapper & Platform Autostart Split**: Extracted Windows and Unix (macOS/Linux) autostart logic into `autostartWin.ts` and `autostartUnix.ts`, added `boot.ts` launcher wrapper with `resolveBootEntry` for startup boot logging and port checks, and wired the updated flow across CLI, Windows tray, server, and `SettingsTab`.
+
+### Fixes
+
+#### MITM Streaming, Router Quota & Dashboard Icons
+- **MITM Drain Stall Prevention**: Updated `waitForDrainOrClose` in `src/mitm/handlers/base.ts` to resolve immediately when `res.writableEnded` is true and added `setImmediate` plus a 25ms polling fallback when Node.js uncorks and flushes buffered chunks to `TLSSocket` without emitting a `drain` event.
+- **Router Weekly vs. 5h Session Quota**: Added `getBucketRemaining` and `effectiveResetRemainingMs` in `src/core/router/earliestResetComparator.ts` so Antigravity accounts remain active when the weekly bucket rounds to `0%` while the 5h session bucket still has capacity, sorting by `effectiveResetRemainingMs`.
+- **Provider Metadata for Account Icons**: Passed `providerImage`, `providerName`, `providerColor`, and `providerIconBg` from `ProviderDetailPage` to `EditAccountModal` and `ProviderLimitCard`, removing hardcoded `/assets/providers/.../icon.png` fallbacks.
+
+### Chores
+
+#### IDE Client Version Updates
+- **Antigravity IDE Version & Changelist**: Updated `ANTIGRAVITY_IDE_VERSION` to `2.36.0` and `ANTIGRAVITY_CHANGELIST` to `1031268331` in `src/providers/runtime/antigravity/types.ts`.
+
 ## [0.6.2] - 2026-11-27
 
 ### Features
