@@ -64,6 +64,19 @@ describe("Stream Backpressure & Downstream Disconnect Cancellation", () => {
       await waitPromise;
       assert.equal(resolved, true);
     });
+
+    it("resolves when socket has already flushed (writableLength === 0 and socket.writableNeedDrain === false) without drain event", async () => {
+      const mockRes = new MockResponse() as any;
+      mockRes.writableNeedDrain = true;
+      mockRes.writableLength = 0;
+      mockRes.socket = { writableNeedDrain: false, writableLength: 0 };
+
+      let resolved = false;
+      await waitForDrainOrClose(mockRes).then(() => {
+        resolved = true;
+      });
+      assert.equal(resolved, true);
+    });
   });
 
   describe("pipeSSE downstream disconnect cancellation", () => {

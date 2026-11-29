@@ -322,18 +322,37 @@ export async function fetchRouter(
 /**
  * Await socket drain event when socket write buffer is full,
  * or immediately resolve if socket closes or is destroyed.
+ *
+ * Node.js OutgoingMessage chunked-corking guard:
+ * When `res.write()` buffers small chunks into `kChunkedLength` up to `highWaterMark` (16KB),
+ * `res.write()` returns `false` and sets `res.writableNeedDrain = true` before writing to `socket`.
+ * Once the microtask turn finishes uncorking, Node flushes the chunked buffer to `TLSSocket` in one
+ * shot without exceeding `socket.writableHighWaterMark`, leaving `socket.writableNeedDrain === false`.
+ * Because `TLSSocket` never enters `needDrain`, neither `socket` nor `res` ever emits `'drain'`,
+ * stalling `waitForDrainOrClose` indefinitely even though `res.writableLength === 0`.
  */
 export function waitForDrainOrClose(res: ServerResponse): Promise<void> {
-  if (res.destroyed) {
+  if (res.destroyed || res.writableEnded) {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
     let done = false;
+    let immTimer: NodeJS.Immediate | null = null;
+    let pollTimer: NodeJS.Timeout | null = null;
+
     const cleanup = () => {
       if (done) return;
       done = true;
       res.removeListener("drain", onDrain);
       res.removeListener("close", onClose);
+      if (immTimer) {
+        clearImmediate(immTimer);
+        immTimer = null;
+      }
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
     };
     const onDrain = () => {
       cleanup();
@@ -343,8 +362,32 @@ export function waitForDrainOrClose(res: ServerResponse): Promise<void> {
       cleanup();
       resolve();
     };
+
     res.once("drain", onDrain);
     res.once("close", onClose);
+
+    const sock = (res as any).socket;
+    if (sock) {
+      const checkUncorkedFlush = () => {
+        if (done) return;
+        if (res.destroyed || res.writableEnded) {
+          cleanup();
+          resolve();
+          return;
+        }
+        const resLen = typeof res.writableLength === "number" ? res.writableLength : 0;
+        const sockNeedDrain = Boolean(sock.writableNeedDrain);
+        const sockLen = typeof sock.writableLength === "number" ? sock.writableLength : 0;
+        if (resLen === 0 && !sockNeedDrain && sockLen === 0) {
+          cleanup();
+          resolve();
+          return;
+        }
+        pollTimer = setTimeout(checkUncorkedFlush, 25);
+        pollTimer.unref?.();
+      };
+      immTimer = setImmediate(checkUncorkedFlush);
+    }
   });
 }
 
