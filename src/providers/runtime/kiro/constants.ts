@@ -3,11 +3,32 @@
  * Single Source of Truth (SSOT) for Kiro runtime provider.
  */
 
-export const KIRO_IDE_VERSION = "1.5.49";
-export const KIRO_KAS_VERSION = "0.66.123-hotfix.2";
+export const KIRO_IDE_VERSION = "1.6.2";
+export const KIRO_KAS_VERSION = "0.66.140-hotfix.1";
 export const KIRO_OS_PLATFORM = "win32";
 export const KIRO_CLIENT_ATTRIBUTION = "kiro-ide";
 export const KIRO_DEFAULT_OPTOUT = "true";
+
+/**
+ * Resolves the upstream TokenType header value for a given Kiro authMethod,
+ * matching Kiro 1.6.2 (`Jpt` / `Hht`) in extension.js.
+ */
+export function resolveKiroTokenType(authMethod?: string): string | undefined {
+  switch (authMethod) {
+    case "external_idp":
+      return "EXTERNAL_IDP";
+    case "api-key":
+    case "api_key":
+      return "API_KEY";
+    case "machine_token":
+      return "KIRO_MACHINE_TOKEN";
+    case "IdC":
+    case "idc":
+      return "SSO_OIDC";
+    default:
+      return undefined;
+  }
+}
 
 /**
  * Standard Kiro User-Agent matching official Kiro IDE & KAS.

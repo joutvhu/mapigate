@@ -10,7 +10,7 @@ import {
 import { decodeEventStreamChunk } from "../bedrock/eventStream.js";
 import { extractTokenFromAccount } from "../../core/base/tokenExtractor.js";
 import { buildKiroPayload } from "./converter.js";
-import { normalizeKiroUpstreamModelId, resolveKiroServiceRegion } from "./models.js";
+import { buildKiroServiceEndpoint, normalizeKiroUpstreamModelId } from "./models.js";
 import { refreshKiroToken } from "./auth.js";
 import { resolveDefaultProfileArn } from "./quota.js";
 import { ResponseLogger } from "../../../server/proxy/responseLogger.js";
@@ -30,6 +30,7 @@ import {
   KIRO_DEFAULT_OPTOUT,
   applyHeaderOverrides,
   extractKiroForwardHeaders,
+  resolveKiroTokenType,
 } from "./constants.js";
 
 interface BufferedToolCall {
@@ -124,10 +125,9 @@ export async function executeKiro(
     headers["x-amz-sso-bearer"] = bearerToken.replace(/^Bearer\s+/i, "");
   }
 
-  if (authMethod === "api-key" || authMethod === "api_key") {
-    headers["TokenType"] = "API_KEY";
-  } else if (authMethod === "external_idp") {
-    headers["TokenType"] = "EXTERNAL_IDP";
+  const resolvedTokenType = resolveKiroTokenType(authMethod);
+  if (resolvedTokenType) {
+    headers["TokenType"] = resolvedTokenType;
   }
 
   const effectiveProfileArn = profileArn || resolveDefaultProfileArn(authMethod);
@@ -141,14 +141,11 @@ export async function executeKiro(
   let targetUrl = accountBase || providerBase;
   if (!targetUrl) {
     if (authMethod === "external_idp") {
-      const cwRegion = resolveKiroServiceRegion("codewhisperer", region);
-      targetUrl = `https://codewhisperer.${cwRegion}.amazonaws.com/generateAssistantResponse`;
+      targetUrl = `${buildKiroServiceEndpoint("codewhisperer", region)}/generateAssistantResponse`;
     } else if (authMethod === "api-key" || authMethod === "api_key") {
-      const qRegion = resolveKiroServiceRegion("q", region);
-      targetUrl = `https://q.${qRegion}.amazonaws.com/generateAssistantResponse`;
+      targetUrl = `${buildKiroServiceEndpoint("q", region)}/generateAssistantResponse`;
     } else {
-      const runtimeRegion = resolveKiroServiceRegion("runtime", region);
-      targetUrl = `https://runtime.${runtimeRegion}.kiro.dev/generateAssistantResponse`;
+      targetUrl = `${buildKiroServiceEndpoint("runtime", region)}/generateAssistantResponse`;
     }
   }
 
@@ -158,7 +155,9 @@ export async function executeKiro(
 
   const effectiveProxy = (context.provider?.proxyUrl && context.provider.proxyUrl.trim()) || "";
   const createResponseMode = getKiroCreateResponseMode();
-  const isKiroRuntimeEndpoint = targetUrl.includes("://runtime.") && targetUrl.includes(".kiro.dev");
+  const isKiroRuntimeEndpoint =
+    (targetUrl.includes("://runtime.") || targetUrl.includes("://kiro-runtime.")) &&
+    (targetUrl.includes(".kiro.dev") || targetUrl.includes(".ic.gov") || targetUrl.includes(".sgov.gov"));
   const garCooldownKey = context.account?.id || context.account?.name || "";
 
   if (

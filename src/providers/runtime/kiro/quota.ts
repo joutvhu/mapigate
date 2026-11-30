@@ -1,7 +1,8 @@
 import type { RawProviderQuotaResult, RawQuotaBucket } from "../../../core/usage/types.js";
 import { parseResetTime } from "../../../core/usage/utils.js";
 import { fetchWithDnsBypass } from "../../../shared/utils/dnsResolver.js";
-import { KIRO_USER_AGENT } from "./constants.js";
+import { KIRO_USER_AGENT, resolveKiroTokenType } from "./constants.js";
+import { buildKiroServiceEndpoint } from "./models.js";
 
 export const CW_HOST = "https://codewhisperer.us-east-1.amazonaws.com";
 export const Q_HOST = "https://q.us-east-1.amazonaws.com";
@@ -104,14 +105,21 @@ export async function getKiroUsage(
   }
 
   const authMethod = providerSpecificData?.authMethod || "builder-id";
-  const isApiKey = authMethod === "api_key";
-  const isExternalIdp = authMethod === "external_idp";
+  const region = providerSpecificData?.region || "us-east-1";
+  const isApiKey = authMethod === "api_key" || authMethod === "api-key";
+  const resolvedTokenType = resolveKiroTokenType(authMethod);
 
-  const apiKeyHeaders: Record<string, string> = isApiKey ? { tokentype: "API_KEY" } : {};
-  const externalIdpHeaders: Record<string, string> = isExternalIdp ? { TokenType: "EXTERNAL_IDP" } : {};
+  const tokenTypeHeaders: Record<string, string> = isApiKey
+    ? { tokentype: "API_KEY" }
+    : resolvedTokenType
+    ? { TokenType: resolvedTokenType }
+    : {};
   const profileArn = isApiKey
     ? (providerSpecificData?.profileArn || "")
     : (providerSpecificData?.profileArn || resolveDefaultProfileArn(authMethod));
+
+  const qHost = buildKiroServiceEndpoint("q", region);
+  const mgmtHost = buildKiroServiceEndpoint("management", region);
 
   const attempts = [
     {
@@ -126,8 +134,7 @@ export async function getKiroUsage(
               Accept: "application/json",
               "x-amz-user-agent": KIRO_USER_AGENT,
               "user-agent": KIRO_USER_AGENT,
-              ...apiKeyHeaders,
-              ...externalIdpHeaders,
+              ...tokenTypeHeaders,
             },
             signal: AbortSignal.timeout(6000),
           }
@@ -145,8 +152,7 @@ export async function getKiroUsage(
             Accept: "application/json",
             "x-amz-user-agent": KIRO_USER_AGENT,
             "user-agent": KIRO_USER_AGENT,
-            ...apiKeyHeaders,
-            ...externalIdpHeaders,
+            ...tokenTypeHeaders,
           },
           body: JSON.stringify({
             origin: "AI_EDITOR",
@@ -164,15 +170,14 @@ export async function getKiroUsage(
           ...(profileArn ? { profileArn } : {}),
           resourceType: "AGENTIC_REQUEST",
         });
-        return fetchFn(`${Q_HOST}${LIMITS_PATH}?${params.toString()}`, {
+        return fetchFn(`${qHost}${LIMITS_PATH}?${params.toString()}`, {
           method: "GET",
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: "application/json",
             "x-amz-user-agent": KIRO_USER_AGENT,
             "user-agent": KIRO_USER_AGENT,
-            ...apiKeyHeaders,
-            ...externalIdpHeaders,
+            ...tokenTypeHeaders,
           },
           signal: AbortSignal.timeout(6000),
         });
@@ -181,7 +186,7 @@ export async function getKiroUsage(
     {
       name: "q-post",
       run: async () =>
-        fetchFn(Q_HOST, {
+        fetchFn(qHost, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${token}`,
@@ -190,11 +195,33 @@ export async function getKiroUsage(
             Accept: "application/json",
             "x-amz-user-agent": KIRO_USER_AGENT,
             "user-agent": KIRO_USER_AGENT,
-            ...apiKeyHeaders,
-            ...externalIdpHeaders,
+            ...tokenTypeHeaders,
           },
           body: JSON.stringify({
             origin: "AI_EDITOR",
+            ...(profileArn ? { profileArn } : {}),
+            resourceType: "AGENTIC_REQUEST",
+          }),
+          signal: AbortSignal.timeout(6000),
+        }),
+    },
+    {
+      name: "management-post",
+      run: async () =>
+        fetchFn(mgmtHost, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/x-amz-json-1.0",
+            "x-amz-target": "KiroControlPlaneBearerService.GetUsageLimits",
+            Accept: "application/json",
+            "x-amz-user-agent": KIRO_USER_AGENT,
+            "user-agent": KIRO_USER_AGENT,
+            ...tokenTypeHeaders,
+          },
+          body: JSON.stringify({
+            origin: "AI_EDITOR",
+            isEmailRequired: true,
             ...(profileArn ? { profileArn } : {}),
             resourceType: "AGENTIC_REQUEST",
           }),

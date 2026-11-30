@@ -1,4 +1,4 @@
-import { resolveKiroServiceRegion } from "./models.js";
+import { buildKiroServiceEndpoint } from "./models.js";
 import { extractPlainTextContent } from "../../../shared/utils/extractText.js";
 
 export type KiroCreateResponseMode = "auto" | "always" | "off";
@@ -124,32 +124,51 @@ export function mapKiroCreateResponseError(
   let status = fallbackStatus;
   if (codeRaw === "context_length_exceeded" || codeUpper === "CONTENT_LENGTH_EXCEEDS_THRESHOLD") {
     status = 413;
-  } else if (codeRaw === "model_not_found" || typeLower === "not_found") {
+  } else if (codeRaw === "model_not_found" || typeLower === "not_found" || codeUpper === "INVALID_MODEL_ID") {
     status = 404;
   } else if (
     typeLower === "too_many_requests" ||
     codeRaw === "rate_limit_exceeded" ||
     codeUpper === "USER_REQUEST_RATE_EXCEEDED" ||
     codeUpper === "CREDIT_CONSUMPTION_RATE_EXCEEDED" ||
-    codeUpper === "SERVICE_REQUEST_RATE_EXCEEDED"
+    codeUpper === "SERVICE_REQUEST_RATE_EXCEEDED" ||
+    codeUpper === "DAILY_REQUEST_COUNT"
   ) {
     status = 429;
   } else if (
     typeLower === "insufficient_quota" ||
     codeRaw === "credit_balance_exhausted" ||
     codeUpper === "MONTHLY_REQUEST_COUNT" ||
-    codeUpper === "USAGE_LIMIT_REACHED"
+    codeUpper === "USAGE_LIMIT_REACHED" ||
+    codeUpper === "OVERAGE_REQUEST_LIMIT_EXCEEDED" ||
+    codeUpper === "CONVERSATION_LIMIT_EXCEEDED"
   ) {
     status = 402;
   } else if (
     codeRaw === "access_denied" ||
     codeRaw === "kiro:model_requires_user_opt_in" ||
+    codeUpper === "MODEL_REQUIRES_USER_OPT_IN" ||
     codeUpper === "FEATURE_NOT_SUPPORTED"
   ) {
     status = 403;
-  } else if (typeLower === "invalid_request" || /^(invalid|unsupported|missing)_/.test(codeRaw)) {
+  } else if (
+    typeLower === "invalid_request" ||
+    codeRaw === "invalid_function_parameters" ||
+    codeRaw === "invalid_json" ||
+    codeUpper === "PROMPT_TOO_LONG" ||
+    codeUpper === "TOOL_SCHEMA_INVALID" ||
+    codeUpper === "TOOL_USE_RESULT_MISMATCH" ||
+    codeUpper === "REQUEST_BODY_INVALID" ||
+    codeUpper === "REQUEST_BODY_INVALID_JSON" ||
+    codeUpper === "INVALID_CONVERSATION_ID" ||
+    /^(invalid|unsupported|missing)_/.test(codeRaw)
+  ) {
     status = 400;
-  } else if (codeRaw === "server_is_overloaded" || codeUpper === "INSUFFICIENT_MODEL_CAPACITY") {
+  } else if (
+    codeRaw === "server_is_overloaded" ||
+    codeUpper === "INSUFFICIENT_MODEL_CAPACITY" ||
+    codeUpper === "MODEL_TEMPORARILY_UNAVAILABLE"
+  ) {
     status = 503;
   } else if (typeLower === "model_error" || typeLower === "server_error") {
     status = 500;
@@ -168,8 +187,51 @@ export function mapKiroCreateResponseError(
 }
 
 export function buildKiroCreateResponseUrl(region: string): string {
-  const runtimeRegion = resolveKiroServiceRegion("runtime", region || "us-east-1");
-  return `https://runtime.${runtimeRegion}.kiro.dev/v1/responses`;
+  return `${buildKiroServiceEndpoint("runtime", region || "us-east-1")}/v1/responses`;
+}
+
+function buildKiroReasoningField(body: any): Record<string, any> | undefined {
+  const rawReasoning =
+    body?.reasoning && typeof body.reasoning === "object" && !Array.isArray(body.reasoning)
+      ? body.reasoning
+      : undefined;
+  const thinkingObj =
+    body?.thinking && typeof body.thinking === "object" && !Array.isArray(body.thinking)
+      ? body.thinking
+      : undefined;
+  const outputConfigObj =
+    body?.output_config && typeof body.output_config === "object" && !Array.isArray(body.output_config)
+      ? body.output_config
+      : undefined;
+
+  const type =
+    (typeof rawReasoning?.type === "string" && rawReasoning.type.trim()) ||
+    (typeof thinkingObj?.type === "string" && thinkingObj.type.trim()) ||
+    undefined;
+
+  let effort =
+    (typeof rawReasoning?.effort === "string" && rawReasoning.effort.trim()) ||
+    (typeof outputConfigObj?.effort === "string" && outputConfigObj.effort.trim()) ||
+    (typeof body?.reasoning_effort === "string" && body.reasoning_effort.trim()) ||
+    undefined;
+
+  if (type === "disabled" && (effort === "xhigh" || effort === "max")) {
+    effort = "high";
+  }
+
+  const summary =
+    (typeof rawReasoning?.summary === "string" && rawReasoning.summary.trim()) ||
+    (typeof thinkingObj?.display === "string" && thinkingObj.display.trim()) ||
+    undefined;
+
+  const merged: Record<string, any> = {
+    ...(rawReasoning || {}),
+    ...(type ? { type } : {}),
+    ...(effort ? { effort } : {}),
+    ...(summary ? { summary } : {}),
+  };
+
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 export function buildKiroCreateResponsePayload(
@@ -287,10 +349,9 @@ export function buildKiroCreateResponsePayload(
   if (body?.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) && Object.keys(body.metadata).length > 0) {
     payload.metadata = body.metadata;
   }
-  if (body?.reasoning && typeof body.reasoning === "object" && !Array.isArray(body.reasoning) && Object.keys(body.reasoning).length > 0) {
-    payload.reasoning = body.reasoning;
-  } else if (typeof body?.reasoning_effort === "string" && body.reasoning_effort.trim()) {
-    payload.reasoning = { effort: body.reasoning_effort.trim() };
+  const reasoning = buildKiroReasoningField(body);
+  if (reasoning) {
+    payload.reasoning = reasoning;
   }
 
   return payload;

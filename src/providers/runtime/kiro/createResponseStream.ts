@@ -230,6 +230,52 @@ export async function streamKiroCreateResponse(
           ],
         });
       }
+    } else if (evType === "response.function_call_arguments.done") {
+      const itemKey = ev.item_id || ev.call_id;
+      const doneArgs = typeof ev.arguments === "string" ? ev.arguments : "";
+      if (doneArgs && (!itemKey || !itemsWithArgsDelta.has(itemKey))) {
+        sawToolUse = true;
+        hasOutputContent = true;
+        commitHeaders();
+        if (itemKey) itemsWithArgsDelta.add(itemKey);
+        if (clientFormat !== "responses") {
+          const idx = (itemKey && itemIdToToolIdx.get(itemKey)) ?? 0;
+          writeOpenAiOrAnthropicChunk({
+            id: responseId,
+            object: "chat.completion.chunk",
+            created,
+            model: rawModel,
+            choices: [
+              {
+                index: 0,
+                delta: { tool_calls: [{ index: idx, function: { arguments: doneArgs } }] },
+                finish_reason: null,
+              },
+            ],
+          });
+        }
+      }
+    } else if (evType === "response.output_item.done" && ev.item?.type === "reasoning") {
+      if (!fullReasoning && typeof ev.item.encrypted_content === "string" && ev.item.encrypted_content.length > 0) {
+        try {
+          const envelope = JSON.parse(ev.item.encrypted_content);
+          const envText = envelope?.reasoningText?.text;
+          if (typeof envText === "string" && envText.length > 0) {
+            fullReasoning += envText;
+            hasOutputContent = true;
+            commitHeaders();
+            if (clientFormat !== "responses") {
+              writeOpenAiOrAnthropicChunk({
+                id: responseId,
+                object: "chat.completion.chunk",
+                created,
+                model: rawModel,
+                choices: [{ index: 0, delta: { reasoning_content: envText }, finish_reason: null }],
+              });
+            }
+          }
+        } catch {}
+      }
     } else if (evType === "response.output_item.done" && ev.item?.type === "function_call") {
       const itemKey = ev.item.id || ev.item.call_id;
       const doneArgs =

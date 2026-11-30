@@ -781,4 +781,62 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
     assert.ok(joined.includes('"name":"read_file"'));
     assert.ok(joined.includes('{\\"path\\":\\"a.ts\\"}'));
   });
+
+  it("supports Kiro 1.6.2 models, partition endpoints, TokenType mapping, and PGa reasoning fields", async () => {
+    const {
+      normalizeKiroUpstreamModelId,
+      buildKiroServiceEndpoint,
+    } = await import("../src/providers/runtime/kiro/models.js");
+    const { resolveKiroTokenType } = await import("../src/providers/runtime/kiro/constants.js");
+    const { buildKiroCreateResponsePayload } = await import(
+      "../src/providers/runtime/kiro/createResponseConverter.js"
+    );
+
+    assert.equal(normalizeKiroUpstreamModelId("gpt-6.2-sol"), "gpt-6.2-sol");
+    assert.equal(normalizeKiroUpstreamModelId("gpt-6.2-astra"), "gpt-6.2-astra");
+    assert.equal(normalizeKiroUpstreamModelId("gpt-6.1-terra"), "gpt-6.1-terra");
+    assert.equal(normalizeKiroUpstreamModelId("gpt-6.1-sol"), "gpt-6.1-sol");
+    assert.equal(normalizeKiroUpstreamModelId("kirin-inference-glm"), "kirin-inference-glm");
+
+    assert.equal(buildKiroServiceEndpoint("runtime", "eu-central-1"), "https://runtime.eu-central-1.kiro.dev");
+    assert.equal(buildKiroServiceEndpoint("management", "us-gov-east-1"), "https://management.us-gov-east-1.kiro.dev");
+    assert.equal(buildKiroServiceEndpoint("q", "us-gov-west-1"), "https://q-fips.us-gov-west-1.amazonaws.com");
+    assert.equal(buildKiroServiceEndpoint("runtime", "us-iso-east-1"), "https://kiro-runtime.us-iso-east-1.c2s.ic.gov");
+
+    assert.equal(resolveKiroTokenType("IdC"), "SSO_OIDC");
+    assert.equal(resolveKiroTokenType("idc"), "SSO_OIDC");
+    assert.equal(resolveKiroTokenType("machine_token"), "KIRO_MACHINE_TOKEN");
+    assert.equal(resolveKiroTokenType("external_idp"), "EXTERNAL_IDP");
+    assert.equal(resolveKiroTokenType("api-key"), "API_KEY");
+    assert.equal(resolveKiroTokenType("google"), undefined);
+
+    const adaptivePayload = buildKiroCreateResponsePayload(
+      {
+        messages: [{ role: "user", content: "hi" }],
+        thinking: { type: "adaptive", display: "summarized" },
+        output_config: { effort: "xhigh" },
+      },
+      "claude-opus-5",
+      true
+    );
+    assert.deepEqual(adaptivePayload.reasoning, {
+      type: "adaptive",
+      effort: "xhigh",
+      summary: "summarized",
+    });
+
+    const disabledPayload = buildKiroCreateResponsePayload(
+      {
+        messages: [{ role: "user", content: "hi" }],
+        thinking: { type: "disabled" },
+        output_config: { effort: "max" },
+      },
+      "claude-opus-5",
+      true
+    );
+    assert.deepEqual(disabledPayload.reasoning, {
+      type: "disabled",
+      effort: "high",
+    });
+  });
 });

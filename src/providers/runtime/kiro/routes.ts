@@ -86,21 +86,23 @@ export function scanAwsSsoCache(): IdeAutoImportResult {
       }
     }
 
-    let profileArn: string | null = null;
-    const profilePaths = [
-      path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Kiro", "User", "globalStorage", "kiro.kiroagent", "profile.json"),
-      path.join(os.homedir(), ".config", "Kiro", "User", "globalStorage", "kiro.kiroagent", "profile.json"),
-    ];
-    for (const pp of profilePaths) {
-      if (fs.existsSync(pp)) {
-        try {
-          const prContent = fs.readFileSync(pp, "utf-8");
-          const prParsed = JSON.parse(prContent);
-          if (prParsed.profileArn || prParsed.arn) {
-            profileArn = prParsed.profileArn || prParsed.arn;
-            break;
-          }
-        } catch {}
+    let profileArn: string | null = tokenData?.profileArn || tokenData?.arn || null;
+    if (!profileArn) {
+      const profilePaths = [
+        path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Kiro", "User", "globalStorage", "kiro.kiroagent", "profile.json"),
+        path.join(os.homedir(), ".config", "Kiro", "User", "globalStorage", "kiro.kiroagent", "profile.json"),
+      ];
+      for (const pp of profilePaths) {
+        if (fs.existsSync(pp)) {
+          try {
+            const prContent = fs.readFileSync(pp, "utf-8");
+            const prParsed = JSON.parse(prContent);
+            if (prParsed.profileArn || prParsed.arn) {
+              profileArn = prParsed.profileArn || prParsed.arn;
+              break;
+            }
+          } catch {}
+        }
       }
     }
 

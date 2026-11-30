@@ -51,7 +51,9 @@ export const metadata: ProviderRegistryItem = {
     "scopes": [
       "codewhisperer:completions",
       "codewhisperer:analysis",
-      "codewhisperer:conversations"
+      "codewhisperer:conversations",
+      "codewhisperer:transformations",
+      "codewhisperer:taskassist"
     ],
     "grantTypes": [
       "urn:ietf:params:oauth:grant-type:device_code",

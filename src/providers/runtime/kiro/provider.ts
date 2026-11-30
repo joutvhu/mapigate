@@ -9,8 +9,8 @@ import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor
 import { executeKiro } from "./executor.js";
 import { refreshKiroToken } from "./auth.js";
 
-import { normalizeKiroUpstreamModelId, resolveKiroServiceRegion } from "./models.js";
-import { KIRO_USER_AGENT } from "./constants.js";
+import { buildKiroServiceEndpoint, normalizeKiroUpstreamModelId } from "./models.js";
+import { KIRO_USER_AGENT, resolveKiroTokenType } from "./constants.js";
 export { normalizeKiroUpstreamModelId };
 
 export class KiroProvider extends OpenAiCompatibleProvider {
@@ -58,16 +58,16 @@ export class KiroProvider extends OpenAiCompatibleProvider {
     const region = psd.region || "us-east-1";
 
     if (authMethod === "external_idp") {
-      return `https://codewhisperer.${resolveKiroServiceRegion("codewhisperer", region)}.amazonaws.com/generateAssistantResponse`;
+      return `${buildKiroServiceEndpoint("codewhisperer", region)}/generateAssistantResponse`;
     }
     if (authMethod === "api-key" || authMethod === "api_key") {
-      return `https://q.${resolveKiroServiceRegion("q", region)}.amazonaws.com/generateAssistantResponse`;
+      return `${buildKiroServiceEndpoint("q", region)}/generateAssistantResponse`;
     }
 
     const provBase = (context.provider?.baseUrl || "").trim();
     if (provBase) return provBase;
 
-    return `https://runtime.${resolveKiroServiceRegion("runtime", region)}.kiro.dev/v1/responses`;
+    return `${buildKiroServiceEndpoint("runtime", region)}/v1/responses`;
   }
 
   public override async buildHeaders(context: ProviderRequestContext): Promise<Record<string, string>> {
@@ -75,10 +75,9 @@ export class KiroProvider extends OpenAiCompatibleProvider {
     const psd = (context.account?.providerSpecificData || {}) as Record<string, any>;
     const authMethod = psd.authMethod;
 
-    if (authMethod === "api-key" || authMethod === "api_key") {
-      headers["tokentype"] = "API_KEY";
-    } else if (authMethod === "external_idp") {
-      headers["TokenType"] = "EXTERNAL_IDP";
+    const tokenType = resolveKiroTokenType(authMethod);
+    if (tokenType) {
+      headers["TokenType"] = authMethod === "api-key" || authMethod === "api_key" ? tokenType : tokenType;
     }
 
     const bearerToken = extractTokenFromAccount(context.account);
@@ -103,10 +102,12 @@ export class KiroProvider extends OpenAiCompatibleProvider {
     const token = (context.apiKey || context.account?.providerSpecificData?.accessToken || context.account?.rawApiKey || "").trim();
     const profileArn = context.account?.providerSpecificData?.profileArn || resolveDefaultProfileArn(context.account?.providerSpecificData?.authMethod);
 
+    const authMethod = context.account?.providerSpecificData?.authMethod;
+    const tokenType = resolveKiroTokenType(authMethod);
+
     // Enforce Coral JSON RPC headers (customHeaders must not override Content-Type or Accept)
-    const reqHeaders: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
       ...(context.customHeaders || {}),
-      "x-amz-target": "AmazonCodeWhispererService.ListAvailableModels",
       "x-amz-user-agent": KIRO_USER_AGENT,
       "user-agent": KIRO_USER_AGENT,
       "Content-Type": "application/x-amz-json-1.0",
@@ -114,27 +115,33 @@ export class KiroProvider extends OpenAiCompatibleProvider {
     };
 
     if (token) {
-      reqHeaders["Authorization"] = token.startsWith("Bearer ") ? token : `Bearer ${token}`;
+      baseHeaders["Authorization"] = token.startsWith("Bearer ") ? token : `Bearer ${token}`;
     }
-    if (context.account?.providerSpecificData?.authMethod === "api-key") {
-      reqHeaders["tokentype"] = "API_KEY";
-    } else if (context.account?.providerSpecificData?.authMethod === "external_idp") {
-      reqHeaders["TokenType"] = "EXTERNAL_IDP";
+    if (tokenType) {
+      baseHeaders[authMethod === "api-key" || authMethod === "api_key" ? "tokentype" : "TokenType"] = tokenType;
     }
 
-    const candidateUrls = [
-      `https://management.${resolveKiroServiceRegion("management", region)}.kiro.dev`,
-      `https://codewhisperer.${resolveKiroServiceRegion("codewhisperer", region)}.amazonaws.com`,
-      `https://q.${resolveKiroServiceRegion("q", region)}.amazonaws.com`,
+    const mgmtUrl = buildKiroServiceEndpoint("management", region);
+    const cwUrl = buildKiroServiceEndpoint("codewhisperer", region);
+    const qUrl = buildKiroServiceEndpoint("q", region);
+
+    const candidates = [
+      { url: mgmtUrl, target: "KiroControlPlaneBearerService.ListAvailableModels" },
+      { url: mgmtUrl, target: "AmazonCodeWhispererService.ListAvailableModels" },
+      { url: cwUrl, target: "AmazonCodeWhispererService.ListAvailableModels" },
+      { url: qUrl, target: "AmazonCodeWhispererService.ListAvailableModels" },
     ];
 
     let lastError: string | undefined;
 
-    for (const url of candidateUrls) {
+    for (const { url, target } of candidates) {
       try {
         const res = ((await undiciFetch(url, {
           method: "POST",
-          headers: reqHeaders,
+          headers: {
+            ...baseHeaders,
+            "x-amz-target": target,
+          },
           body: JSON.stringify({
             origin: "AI_EDITOR",
             ...(profileArn ? { profileArn } : {}),

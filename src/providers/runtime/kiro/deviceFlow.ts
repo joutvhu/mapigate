@@ -49,6 +49,8 @@ export async function requestKiroDeviceCode(options?: {
       "codewhisperer:completions",
       "codewhisperer:analysis",
       "codewhisperer:conversations",
+      "codewhisperer:transformations",
+      "codewhisperer:taskassist",
     ],
     grantTypes: [
       "urn:ietf:params:oauth:grant-type:device_code",
