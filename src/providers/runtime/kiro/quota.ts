@@ -1,7 +1,7 @@
 import type { RawProviderQuotaResult, RawQuotaBucket } from "../../../core/usage/types.js";
 import { parseResetTime } from "../../../core/usage/utils.js";
 import { fetchWithDnsBypass } from "../../../shared/utils/dnsResolver.js";
-import { KIRO_USER_AGENT, resolveKiroTokenType } from "./constants.js";
+import { KIRO_DEFAULT_REGION, KIRO_USER_AGENT, resolveKiroTokenType } from "./constants.js";
 import { buildKiroServiceEndpoint } from "./models.js";
 
 export const CW_HOST = "https://codewhisperer.us-east-1.amazonaws.com";
@@ -105,7 +105,7 @@ export async function getKiroUsage(
   }
 
   const authMethod = providerSpecificData?.authMethod || "builder-id";
-  const region = providerSpecificData?.region || "us-east-1";
+  const region = String(providerSpecificData?.region || "").trim() || KIRO_DEFAULT_REGION;
   const isApiKey = authMethod === "api_key" || authMethod === "api-key";
   const resolvedTokenType = resolveKiroTokenType(authMethod);
 

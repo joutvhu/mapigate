@@ -13,7 +13,7 @@ import type {
 } from "../../core/oauthTypes.js";
 import { importExternalIdpAccount } from "./externalIdp.js";
 import { requestKiroDeviceCode, pollKiroDeviceToken } from "./deviceFlow.js";
-import { KIRO_USER_AGENT } from "./constants.js";
+import { KIRO_DEFAULT_REGION, KIRO_USER_AGENT } from "./constants.js";
 
 export function scanAwsSsoCache(): IdeAutoImportResult {
   const cachePath = path.join(os.homedir(), ".aws", "sso", "cache");
@@ -112,7 +112,7 @@ export function scanAwsSsoCache(): IdeAutoImportResult {
       accessToken: accessToken || undefined,
       clientId,
       clientSecret,
-      region: tokenData?.region || "us-east-1",
+      region: String(tokenData?.region || "").trim() || KIRO_DEFAULT_REGION,
       authMethod: tokenData?.authMethod || (clientId ? "idc" : "builder-id"),
       profileArn,
     };
@@ -168,7 +168,7 @@ export function importAccount(params: {
       accessToken: params.accessToken || null,
       clientId: params.clientId || null,
       clientSecret: params.clientSecret || null,
-      region: params.region || "us-east-1",
+      region: String(params.region || "").trim() || KIRO_DEFAULT_REGION,
       authMethod: params.authMethod || (params.clientId ? "idc" : "builder-id"),
       profileArn: params.profileArn || null,
       ...(params.expiresIn ? { expiresAt: Date.now() + params.expiresIn * 1000 } : {}),
@@ -204,7 +204,7 @@ export function importAccessToken(params: {
     rawApiKey: token,
     providerSpecificData: {
       accessToken: token,
-      region: params.region || "us-east-1",
+      region: String(params.region || "").trim() || KIRO_DEFAULT_REGION,
       authMethod: params.authMethod || (isAoA ? "builder-id" : "access_token"),
       profileArn: params.profileArn || null,
       ...(params.expiresIn ? { expiresAt: Date.now() + params.expiresIn * 1000 } : {}),
@@ -233,7 +233,7 @@ export function importApiKey(params: {
     name: accountName,
     rawApiKey: params.apiKey,
     providerSpecificData: {
-      region: params.region || "us-east-1",
+      region: String(params.region || "").trim() || KIRO_DEFAULT_REGION,
       authMethod: "api-key",
     },
   });
@@ -269,7 +269,7 @@ export const kiroOAuthHandler: ProviderOAuthHandler = {
     const clientId = psd.clientId;
     const clientSecret = psd.clientSecret;
     const authMethod = psd.authMethod || "builder-id";
-    const region = psd.region || "us-east-1";
+    const region = String(psd.region || "").trim() || KIRO_DEFAULT_REGION;
 
     let newAccessToken = "";
     let newRefreshToken = refreshToken;

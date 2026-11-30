@@ -1,4 +1,5 @@
 import { buildKiroServiceEndpoint } from "./models.js";
+import { KIRO_DEFAULT_REGION } from "./constants.js";
 import { extractPlainTextContent } from "../../../shared/utils/extractText.js";
 
 export type KiroCreateResponseMode = "auto" | "always" | "off";
@@ -186,8 +187,8 @@ export function mapKiroCreateResponseError(
   };
 }
 
-export function buildKiroCreateResponseUrl(region: string): string {
-  return `${buildKiroServiceEndpoint("runtime", region || "us-east-1")}/v1/responses`;
+export function buildKiroCreateResponseUrl(region?: string): string {
+  return `${buildKiroServiceEndpoint("runtime", (region || "").trim() || KIRO_DEFAULT_REGION)}/v1/responses`;
 }
 
 function buildKiroReasoningField(body: any): Record<string, any> | undefined {

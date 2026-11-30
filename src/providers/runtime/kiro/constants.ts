@@ -6,6 +6,7 @@
 export const KIRO_IDE_VERSION = "1.6.2";
 export const KIRO_KAS_VERSION = "0.66.140-hotfix.1";
 export const KIRO_OS_PLATFORM = "win32";
+export const KIRO_DEFAULT_REGION = "us-east-1";
 export const KIRO_CLIENT_ATTRIBUTION = "kiro-ide";
 export const KIRO_DEFAULT_OPTOUT = "true";
 

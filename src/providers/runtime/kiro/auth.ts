@@ -1,14 +1,14 @@
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
 import { logger, LogSymbol } from "../../../shared/logger.js";
-import { KIRO_USER_AGENT } from "./constants.js";
+import { KIRO_DEFAULT_REGION, KIRO_USER_AGENT } from "./constants.js";
 
 export async function refreshKiroToken(account: any): Promise<string | null> {
   if (!account) return null;
 
   const psd = (account.providerSpecificData || {}) as Record<string, any>;
   const authMethod = psd.authMethod || "builder-id";
-  const rawRegion = (psd.region || "us-east-1").trim();
-  const region = /^[a-z0-9-]+$/i.test(rawRegion) ? rawRegion : "us-east-1";
+  const rawRegion = String(psd.region || "").trim() || KIRO_DEFAULT_REGION;
+  const region = /^[a-z0-9-]+$/i.test(rawRegion) ? rawRegion : KIRO_DEFAULT_REGION;
   const refreshToken = psd.refreshToken;
 
   if (!refreshToken) return null;

@@ -28,6 +28,7 @@ import {
   KIRO_USER_AGENT,
   KIRO_CLIENT_ATTRIBUTION,
   KIRO_DEFAULT_OPTOUT,
+  KIRO_DEFAULT_REGION,
   applyHeaderOverrides,
   extractKiroForwardHeaders,
   resolveKiroTokenType,
@@ -79,7 +80,7 @@ export async function executeKiro(
 
   const psd = (context.account?.providerSpecificData || {}) as Record<string, any>;
   const authMethod = psd.authMethod || "builder-id";
-  const region = psd.region || "us-east-1";
+  const region = String(psd.region || "").trim() || KIRO_DEFAULT_REGION;
   const profileArn = (psd.profileArn || "").trim();
 
   // 1. Build Payload

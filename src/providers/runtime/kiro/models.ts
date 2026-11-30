@@ -1,4 +1,5 @@
 import type { RegistryModel } from "../../core/types.js";
+import { KIRO_DEFAULT_REGION } from "./constants.js";
 
 export const models: RegistryModel[] = [
   {"id":"auto","name":"Auto (Kiro Agent)","isDefault":true},
@@ -108,16 +109,16 @@ export const KIRO_SERVICE_REGIONS: Record<string, ReadonlySet<string>> = {
   q: KIRO_ALL_REGIONS,
   runtime: KIRO_ALL_REGIONS,
   management: KIRO_ALL_REGIONS,
-  codewhisperer: new Set(["us-east-1"]),
+  codewhisperer: new Set([KIRO_DEFAULT_REGION]),
 };
 
 export function resolveKiroServiceRegion(
   service: keyof typeof KIRO_SERVICE_REGIONS | string,
   requestedRegion?: string
 ): string {
-  const clean = (requestedRegion || "us-east-1").trim() || "us-east-1";
+  const clean = (requestedRegion || "").trim() || KIRO_DEFAULT_REGION;
   const covered = KIRO_SERVICE_REGIONS[service];
-  return covered && covered.has(clean) ? clean : "us-east-1";
+  return covered && covered.has(clean) ? clean : KIRO_DEFAULT_REGION;
 }
 
 /**

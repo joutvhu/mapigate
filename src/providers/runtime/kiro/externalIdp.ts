@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
+import { KIRO_DEFAULT_REGION } from "./constants.js";
 
-const DEFAULT_REGION = "us-east-1";
+const DEFAULT_REGION = KIRO_DEFAULT_REGION;
 const DEFAULT_EXPIRES_IN = 3600;
 const VALID_REGION_RE = /^[a-z0-9-]+$/i;
 

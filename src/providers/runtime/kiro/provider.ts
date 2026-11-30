@@ -10,7 +10,7 @@ import { executeKiro } from "./executor.js";
 import { refreshKiroToken } from "./auth.js";
 
 import { buildKiroServiceEndpoint, normalizeKiroUpstreamModelId } from "./models.js";
-import { KIRO_USER_AGENT, resolveKiroTokenType } from "./constants.js";
+import { KIRO_DEFAULT_REGION, KIRO_USER_AGENT, resolveKiroTokenType } from "./constants.js";
 export { normalizeKiroUpstreamModelId };
 
 export class KiroProvider extends OpenAiCompatibleProvider {
@@ -55,7 +55,7 @@ export class KiroProvider extends OpenAiCompatibleProvider {
 
     const psd = (context.account?.providerSpecificData || {}) as Record<string, any>;
     const authMethod = psd.authMethod;
-    const region = psd.region || "us-east-1";
+    const region = String(psd.region || "").trim() || KIRO_DEFAULT_REGION;
 
     if (authMethod === "external_idp") {
       return `${buildKiroServiceEndpoint("codewhisperer", region)}/generateAssistantResponse`;
@@ -97,7 +97,7 @@ export class KiroProvider extends OpenAiCompatibleProvider {
 
   public override async probeModels(context: ProviderProbeContext): Promise<ProviderProbeResult | null> {
     const timeoutMs = context.timeoutMs || 8000;
-    const region = context.region || context.account?.providerSpecificData?.region || "us-east-1";
+    const region = String(context.region || context.account?.providerSpecificData?.region || "").trim() || KIRO_DEFAULT_REGION;
 
     const token = (context.apiKey || context.account?.providerSpecificData?.accessToken || context.account?.rawApiKey || "").trim();
     const profileArn = context.account?.providerSpecificData?.profileArn || resolveDefaultProfileArn(context.account?.providerSpecificData?.authMethod);

@@ -787,10 +787,15 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
       normalizeKiroUpstreamModelId,
       buildKiroServiceEndpoint,
     } = await import("../src/providers/runtime/kiro/models.js");
-    const { resolveKiroTokenType } = await import("../src/providers/runtime/kiro/constants.js");
-    const { buildKiroCreateResponsePayload } = await import(
+    const { KIRO_DEFAULT_REGION, resolveKiroTokenType } = await import("../src/providers/runtime/kiro/constants.js");
+    const { buildKiroCreateResponsePayload, buildKiroCreateResponseUrl } = await import(
       "../src/providers/runtime/kiro/createResponseConverter.js"
     );
+
+    assert.equal(KIRO_DEFAULT_REGION, "us-east-1");
+    assert.equal(buildKiroCreateResponseUrl(""), "https://runtime.us-east-1.kiro.dev/v1/responses");
+    assert.equal(buildKiroCreateResponseUrl("   "), "https://runtime.us-east-1.kiro.dev/v1/responses");
+    assert.equal(buildKiroCreateResponseUrl("us-west-2"), "https://runtime.us-east-1.kiro.dev/v1/responses");
 
     assert.equal(normalizeKiroUpstreamModelId("gpt-6.2-sol"), "gpt-6.2-sol");
     assert.equal(normalizeKiroUpstreamModelId("gpt-6.2-astra"), "gpt-6.2-astra");
