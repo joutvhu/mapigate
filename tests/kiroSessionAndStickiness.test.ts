@@ -9,6 +9,7 @@ import {
   KIRO_IDE_VERSION,
   KIRO_KAS_VERSION,
   KIRO_USER_AGENT,
+  KIRO_CREATE_RESPONSE_USER_AGENT,
   extractKiroForwardHeaders,
 } from "../src/providers/runtime/kiro/constants.js";
 import {
@@ -251,11 +252,15 @@ describe("Kiro Session Extraction, Cache Recovery & Stickiness", () => {
 
   describe("5. Kiro Constants & Workflow Header Forwarding (SSOT)", () => {
     it("maintains expected KIRO_USER_AGENT format matching official Kiro IDE and KAS", () => {
-      assert.equal(KIRO_IDE_VERSION, "1.6.2");
-      assert.equal(KIRO_KAS_VERSION, "0.66.140-hotfix.1");
+      assert.equal(KIRO_IDE_VERSION, "1.6.8");
+      assert.equal(KIRO_KAS_VERSION, "0.66.146");
       assert.equal(
         KIRO_USER_AGENT,
-        "aws-sdk-js/3.0.0 KiroIDE/1.6.2 KAS/0.66.140-hotfix.1 os/win32 md/appVersion-1.6.2"
+        "aws-sdk-js/3.0.0 KiroIDE/1.6.8 KAS/0.66.146 os/win32 md/appVersion-1.6.8"
+      );
+      assert.equal(
+        KIRO_CREATE_RESPONSE_USER_AGENT,
+        "KiroIDE/1.6.8 KAS/0.66.146 os/win32 md/appVersion-1.6.8 acp-client/kiro-ide"
       );
     });
 
