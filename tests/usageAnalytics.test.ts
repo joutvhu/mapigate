@@ -86,9 +86,75 @@ test("pricing - resolves known and pattern-matched model pricing", () => {
 
   const gemini4Argon = getPricingForModel("google", "gemini-4-argon");
   assert.ok(gemini4Argon);
-  assert.equal(gemini4Argon.input, 2.0);
-  assert.equal(gemini4Argon.output, 10.0);
-  assert.equal(gemini4Argon.cached, 0.1);
+  assert.equal(gemini4Argon.input, 4.0);
+  assert.equal(gemini4Argon.output, 20.0);
+  assert.equal(gemini4Argon.cached, 0.2);
+
+  const gemini4ArgonXHigh = getPricingForModel("antigravity", "antigravity/gemini-4-argon-xhigh");
+  assert.ok(gemini4ArgonXHigh);
+  assert.equal(gemini4ArgonXHigh.input, 4.0);
+  assert.equal(gemini4ArgonXHigh.output, 20.0);
+  assert.equal(gemini4ArgonXHigh.cached, 0.2);
+
+  const gemini4Neon = getPricingForModel("google", "gemini-4-neon");
+  assert.ok(gemini4Neon);
+  assert.equal(gemini4Neon.input, 3.0);
+  assert.equal(gemini4Neon.output, 15.0);
+  assert.equal(gemini4Neon.cached, 0.15);
+
+  const gemini38Flash = getPricingForModel("google", "gemini-3.8-flash");
+  assert.ok(gemini38Flash);
+  assert.equal(gemini38Flash.input, 0.75);
+  assert.equal(gemini38Flash.output, 3.75);
+  assert.equal(gemini38Flash.cached, 0.075);
+
+  const gemini36Flash = getPricingForModel("antigravity", "gemini-3.6-flash-high");
+  assert.ok(gemini36Flash);
+  assert.equal(gemini36Flash.input, 0.75);
+  assert.equal(gemini36Flash.output, 3.75);
+  assert.equal(gemini36Flash.cached, 0.075);
+
+  const gemini35FlashLite = getPricingForModel("google", "gemini-3.5-flash-lite");
+  assert.ok(gemini35FlashLite);
+  assert.equal(gemini35FlashLite.input, 0.30);
+  assert.equal(gemini35FlashLite.output, 2.50);
+  assert.equal(gemini35FlashLite.cached, 0.03);
+
+  const gemini31FlashLite = getPricingForModel("google", "gemini-3.1-flash-lite-preview");
+  assert.ok(gemini31FlashLite);
+  assert.equal(gemini31FlashLite.input, 0.25);
+  assert.equal(gemini31FlashLite.output, 1.50);
+  assert.equal(gemini31FlashLite.cached, 0.025);
+
+  const gemini31Pro = getPricingForModel("google", "gemini-3.1-pro-preview-customtools");
+  assert.ok(gemini31Pro);
+  assert.equal(gemini31Pro.input, 2.0);
+  assert.equal(gemini31Pro.output, 12.0);
+  assert.equal(gemini31Pro.cached, 0.2);
+
+  const gemini3Flash = getPricingForModel("google", "gemini-3-flash-preview");
+  assert.ok(gemini3Flash);
+  assert.equal(gemini3Flash.input, 0.50);
+  assert.equal(gemini3Flash.output, 3.00);
+  assert.equal(gemini3Flash.cached, 0.05);
+
+  const gemini25Pro = getPricingForModel("google", "gemini-2.5-pro");
+  assert.ok(gemini25Pro);
+  assert.equal(gemini25Pro.input, 0.75);
+  assert.equal(gemini25Pro.output, 3.75);
+  assert.equal(gemini25Pro.cached, 0.075);
+
+  const gemini25Flash = getPricingForModel("google", "gemini-2.5-flash");
+  assert.ok(gemini25Flash);
+  assert.equal(gemini25Flash.input, 0.30);
+  assert.equal(gemini25Flash.output, 2.50);
+  assert.equal(gemini25Flash.cached, 0.03);
+
+  const gemini25FlashLite = getPricingForModel("google", "gemini-2.5-flash-lite");
+  assert.ok(gemini25FlashLite);
+  assert.equal(gemini25FlashLite.input, 0.10);
+  assert.equal(gemini25FlashLite.output, 0.40);
+  assert.equal(gemini25FlashLite.cached, 0.01);
 
   const sonnet55 = getPricingForModel("anthropic", "claude-sonnet-5.5");
   assert.ok(sonnet55);
@@ -131,7 +197,9 @@ test("pricing - resolves known and pattern-matched model pricing", () => {
 
   const gemini4CarbonTier = getPricingForModel("google", "google/gemini-4-carbon-high");
   assert.ok(gemini4CarbonTier);
-  assert.equal(gemini4CarbonTier.input, 2.0);
+  assert.equal(gemini4CarbonTier.input, 4.0);
+  assert.equal(gemini4CarbonTier.output, 20.0);
+  assert.equal(gemini4CarbonTier.cached, 0.2);
 
   const gemini4HydrogenTier = getPricingForModel("antigravity", "antigravity/gemini-4-hydrogen-medium");
   assert.ok(gemini4HydrogenTier);

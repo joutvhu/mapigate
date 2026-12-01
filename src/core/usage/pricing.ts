@@ -20,11 +20,11 @@ export const ZERO_PRICING: ModelPricingRates = {
 /**
  * Regex matching common model suffixes:
  * - Dates: 20241022, 2025-02-19
- * - Tiers: high, medium, low, extra-low, tiered
- * - Modes / Tags: thinking, reasoning, preview, latest, extended, instruct, chat, turbo, online, search, free, beta, exact, v1, v2
+ * - Tiers: xhigh, high, medium, low, extra-low, tiered
+ * - Modes / Tags: thinking, reasoning, preview, latest, extended, instruct, chat, turbo, online, search, free, beta, exact, customtools, v1, v2
  */
 export const MODEL_SUFFIX_REGEX =
-  /[-:_.](high|medium|low|extra-low|thinking|reasoning|free|beta|exact|preview|latest|extended|instruct|chat|turbo|online|search|tiered|v\d+|\d{8}|\d{4}-\d{2}-\d{2})$/i;
+  /[-:_.](xhigh|high|medium|low|extra-low|thinking|reasoning|free|beta|exact|preview|latest|extended|instruct|chat|turbo|online|search|tiered|customtools|v\d+|\d{8}|\d{4}-\d{2}-\d{2})$/i;
 
 /**
  * Extracts normalized candidate model IDs for pricing lookup.
@@ -165,17 +165,26 @@ export const MODEL_PRICING: Record<string, ModelPricingRates> = {
   "o3-mini":                      { input: 1.10,  output: 4.40,  cached: 0.55,  reasoning: 4.40,   cache_creation: 1.10  },
   "o4-mini":                      { input: 1.10,  output: 4.40,  cached: 0.275, reasoning: 4.40,   cache_creation: 1.10  },
 
-  // === Google / Gemini ===
-  "gemini-2.5-pro":               { input: 2.00,  output: 12.00, cached: 0.25,  reasoning: 18.00,  cache_creation: 2.00  },
-  "gemini-2.5-flash":             { input: 0.15,  output: 0.60,  cached: 0.0375, reasoning: 0.60,  cache_creation: 0.15  },
-  "gemini-3-flash":               { input: 0.50,  output: 3.00,  cached: 0.03,  reasoning: 4.50,   cache_creation: 0.50  },
-  "gemini-3-pro":                 { input: 2.00,  output: 12.00, cached: 0.25,  reasoning: 18.00,  cache_creation: 2.00  },
-  "gemini-3.7-flash":             { input: 1.50,  output: 7.50,  cached: 0.15,  reasoning: 11.25,  cache_creation: 1.875 },
-  "gemini-3.8-flash":             { input: 1.50,  output: 7.50,  cached: 0.15,  reasoning: 11.25,  cache_creation: 1.875 },
-  "gemini-4-argon":               { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.00  },
-  "gemini-4-carbon":              { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.00  },
+  // === Google / Gemini (effective Dec 1, 2026 per https://aistudio.google.com/docs/pricing) ===
+  "gemini-2.5-pro":               { input: 0.75,  output: 3.75,  cached: 0.075, reasoning: 3.75,   cache_creation: 0.75  }, // Auto-routes to gemini-3.8-flash starting Dec 1, 2026
+  "gemini-2.5-flash":             { input: 0.30,  output: 2.50,  cached: 0.03,  reasoning: 2.50,   cache_creation: 0.30  }, // Auto-routes to gemini-3.5-flash-lite starting Dec 1, 2026
+  "gemini-2.5-flash-lite":        { input: 0.10,  output: 0.40,  cached: 0.01,  reasoning: 0.40,   cache_creation: 0.10  },
+  "gemini-3-flash":               { input: 0.50,  output: 3.00,  cached: 0.05,  reasoning: 3.00,   cache_creation: 0.50  },
+  "gemini-3-pro":                 { input: 2.00,  output: 12.00, cached: 0.20,  reasoning: 12.00,  cache_creation: 2.00  },
+  "gemini-3-pro-image":           { input: 2.00,  output: 12.00, cached: 0.20,  reasoning: 12.00,  cache_creation: 2.00  },
+  "gemini-3.1-pro":               { input: 2.00,  output: 12.00, cached: 0.20,  reasoning: 12.00,  cache_creation: 2.00  },
+  "gemini-3.1-flash-lite":        { input: 0.25,  output: 1.50,  cached: 0.025, reasoning: 1.50,   cache_creation: 0.25  },
+  "gemini-3.1-flash-image":       { input: 0.50,  output: 3.00,  cached: 0.05,  reasoning: 3.00,   cache_creation: 0.50  },
+  "gemini-3.5-flash-lite":        { input: 0.30,  output: 2.50,  cached: 0.03,  reasoning: 2.50,   cache_creation: 0.30  },
+  "gemini-3.6-flash":             { input: 0.75,  output: 3.75,  cached: 0.075, reasoning: 3.75,   cache_creation: 0.75  }, // $0.75/$3.75 through Dec 31, 2026 ($1.50/$7.50 starting Jan 1, 2027)
+  "gemini-3.7-flash":             { input: 0.75,  output: 3.75,  cached: 0.075, reasoning: 3.75,   cache_creation: 0.75  },
+  "gemini-3.8-flash":             { input: 0.75,  output: 3.75,  cached: 0.075, reasoning: 3.75,   cache_creation: 0.75  }, // $0.75/$3.75 through Dec 31, 2026 ($1.50/$7.50 starting Jan 1, 2027)
+  "gemini-4-argon":               { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 4.00  }, // Starting Dec 1, 2026 (was $2.00/$10.00/$0.10)
+  "gemini-4-carbon":              { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 4.00  }, // Starting Dec 1, 2026 (was $2.00/$10.00/$0.10)
   "gemini-4-hydrogen":            { input: 1.50,  output: 7.50,  cached: 0.075, reasoning: 7.50,   cache_creation: 1.50  },
   "gemini-4-neon":                { input: 3.00,  output: 15.00, cached: 0.15,  reasoning: 15.00,  cache_creation: 3.00  },
+  "gemini-embedding-2":           { input: 0.20,  output: 0,     cached: 0,     reasoning: 0,      cache_creation: 0     },
+  "gemini-embedding-001":         { input: 0.15,  output: 0,     cached: 0,     reasoning: 0,      cache_creation: 0     },
 
   // === DeepSeek ===
   "deepseek-chat":                { input: 0.14,  output: 0.28,  cached: 0.014, reasoning: 0.28,   cache_creation: 0.14  },
@@ -227,8 +236,8 @@ export const PATTERN_PRICING: Array<{ pattern: RegExp; pricing: ModelPricingRate
   { pattern: /minimax.*flash/i,   pricing: { input: 0.15,  output: 0.60,  cached: 0.03,  reasoning: 0.60,   cache_creation: 0.15  } },
   { pattern: /minimax.*(m3|m2\.7|m2\.5)/i, pricing: { input: 0.30,  output: 1.20,  cached: 0.06,  reasoning: 1.20,   cache_creation: 0.30  } },
   { pattern: /minimax/i,          pricing: { input: 0.30,  output: 1.20,  cached: 0.06,  reasoning: 1.20,   cache_creation: 0.30  } },
-  { pattern: /gemini-4-(argon|carbon)/i, pricing: { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.00  } },
-  { pattern: /(argon|carbon)/i,          pricing: { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.00  } },
+  { pattern: /gemini-4-(argon|carbon)/i, pricing: { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 4.00  } },
+  { pattern: /(argon|carbon)/i,          pricing: { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 4.00  } },
   { pattern: /gemini-4-neon/i,           pricing: { input: 3.00,  output: 15.00, cached: 0.15,  reasoning: 15.00,  cache_creation: 3.00  } },
   { pattern: /neon/i,                    pricing: { input: 3.00,  output: 15.00, cached: 0.15,  reasoning: 15.00,  cache_creation: 3.00  } },
   { pattern: /gemini-4-hydrogen/i,       pricing: { input: 1.50,  output: 7.50,  cached: 0.075, reasoning: 7.50,   cache_creation: 1.50  } },
@@ -252,9 +261,20 @@ export const PATTERN_PRICING: Array<{ pattern: RegExp; pricing: ModelPricingRate
   { pattern: /claude-.*haiku-5[.-]5/i, pricing: { input: 0.10, output: 0.50, cached: 0.01,  reasoning: 0.50,   cache_creation: 0.125 } },
   { pattern: /claude-.*haiku/i,   pricing: { input: 0.80,  output: 4.00,  cached: 0.08,  reasoning: 4.00,   cache_creation: 1.00  } },
   { pattern: /claude/i,           pricing: { input: 3.00,  output: 15.00, cached: 0.30,  reasoning: 15.00,  cache_creation: 3.75  } },
-  { pattern: /gemini-.*flash/i,   pricing: { input: 0.30,  output: 2.50,  cached: 0.03,  reasoning: 3.75,   cache_creation: 0.30  } },
-  { pattern: /gemini-.*pro/i,     pricing: { input: 2.00,  output: 12.00, cached: 0.25,  reasoning: 18.00,  cache_creation: 2.00  } },
-  { pattern: /gemini/i,           pricing: { input: 0.50,  output: 3.00,  cached: 0.03,  reasoning: 4.50,   cache_creation: 0.50  } },
+  { pattern: /gemini-3[.-](8|7|6)-flash/i, pricing: { input: 0.75,  output: 3.75,  cached: 0.075, reasoning: 3.75,   cache_creation: 0.75  } },
+  { pattern: /gemini-3[.-]5-flash-lite/i, pricing: { input: 0.30,  output: 2.50,  cached: 0.03,  reasoning: 2.50,   cache_creation: 0.30  } },
+  { pattern: /gemini-3[.-]1-flash-lite/i, pricing: { input: 0.25,  output: 1.50,  cached: 0.025, reasoning: 1.50,   cache_creation: 0.25  } },
+  { pattern: /gemini-3[.-]1-flash-image/i, pricing: { input: 0.50, output: 3.00,  cached: 0.05,  reasoning: 3.00,   cache_creation: 0.50  } },
+  { pattern: /gemini-3[.-]1-pro/i,       pricing: { input: 2.00,  output: 12.00, cached: 0.20,  reasoning: 12.00,  cache_creation: 2.00  } },
+  { pattern: /gemini-3-flash/i,          pricing: { input: 0.50,  output: 3.00,  cached: 0.05,  reasoning: 3.00,   cache_creation: 0.50  } },
+  { pattern: /gemini-2[.-]5-pro/i,       pricing: { input: 0.75,  output: 3.75,  cached: 0.075, reasoning: 3.75,   cache_creation: 0.75  } },
+  { pattern: /gemini-2[.-]5-flash-lite/i, pricing: { input: 0.10, output: 0.40,  cached: 0.01,  reasoning: 0.40,   cache_creation: 0.10  } },
+  { pattern: /gemini-2[.-]5-flash/i,     pricing: { input: 0.30,  output: 2.50,  cached: 0.03,  reasoning: 2.50,   cache_creation: 0.30  } },
+  { pattern: /gemini-embedding-2/i,      pricing: { input: 0.20,  output: 0,     cached: 0,     reasoning: 0,      cache_creation: 0     } },
+  { pattern: /gemini-embedding/i,        pricing: { input: 0.15,  output: 0,     cached: 0,     reasoning: 0,      cache_creation: 0     } },
+  { pattern: /gemini-.*flash/i,   pricing: { input: 0.30,  output: 2.50,  cached: 0.03,  reasoning: 2.50,   cache_creation: 0.30  } },
+  { pattern: /gemini-.*pro/i,     pricing: { input: 2.00,  output: 12.00, cached: 0.20,  reasoning: 12.00,  cache_creation: 2.00  } },
+  { pattern: /gemini/i,           pricing: { input: 0.50,  output: 3.00,  cached: 0.05,  reasoning: 3.00,   cache_creation: 0.50  } },
   { pattern: /deepseek.*v4.*pro/i, pricing: { input: 0.66,  output: 1.98,  cached: 0.066, reasoning: 1.98,   cache_creation: 0.66  } },
   { pattern: /deepseek.*v4/i,     pricing: { input: 0.14,  output: 0.28,  cached: 0.014, reasoning: 0.28,   cache_creation: 0.14  } },
   { pattern: /deepseek.*reason/i, pricing: { input: 0.55,  output: 2.19,  cached: 0.14,  reasoning: 2.19,   cache_creation: 0.55  } },

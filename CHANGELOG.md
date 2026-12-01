@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.6.9] - 2026-12-01
+
+### Features
+
+#### Kiro Runtime Alignment, Multi-Region Endpoints & `/v1/responses`
+- **IDE Alignment & TokenType Mapping**: Updated `KIRO_IDE_VERSION` to `1.6.8` and `KIRO_KAS_VERSION` to `0.66.146`, added `resolveKiroTokenType` to map auth methods (`external_idp`, `api-key`/`api_key`, `machine_token`, `IdC`/`idc`) to upstream `TokenType` headers, and added `codewhisperer:transformations` and `codewhisperer:taskassist` OAuth scopes.
+- **Expanded Regions & Model Catalog**: Added Gov/ISO region support (`us-gov-east-1`, `us-gov-west-1`, `us-iso-east-1`, `us-isob-east-1`, `us-isof-south-1`, `us-isof-east-1`) with `.ic.gov` / `.sgov.gov` endpoint resolution via `buildKiroServiceEndpoint`, and expanded Kiro's catalog with `auto`, `claude-opus-4.6`, `claude-sonnet-5.5`, `claude-sonnet-4.6`, `claude-haiku-5.5`, `claude-fable-5`, `kirin-inference-glm`, `minimax-m2.1`, `kimi-k3`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra`, and their thinking/agentic variants.
+- **Responses Converter, Streaming & Quota Probes**: Added `buildKiroReasoningField`, expanded `mapKiroCreateResponseError` error code mappings (`INVALID_MODEL_ID`, `DAILY_REQUEST_COUNT`, `OVERAGE_REQUEST_LIMIT_EXCEEDED`, `CONVERSATION_LIMIT_EXCEEDED`, `MODEL_REQUIRES_USER_OPT_IN`, `PROMPT_TOO_LONG`, `TOOL_SCHEMA_INVALID`, `TOOL_USE_RESULT_MISMATCH`, `REQUEST_BODY_INVALID`, `REQUEST_BODY_INVALID_JSON`, `INVALID_CONVERSATION_ID`, `MODEL_TEMPORARILY_UNAVAILABLE`), handled `response.function_call_arguments.done` and encrypted reasoning fallback in `createResponseStream.ts`, and added `KiroControlPlaneBearerService` probes in `probeModels` and `management-post` (`GetUsageLimits`) in `getKiroUsage`.
+- **SSO Cache & Refresh Headers**: Extracted `profileArn` directly from SSO cache tokens when available and unified `User-Agent` / `x-amz-user-agent` with `KIRO_USER_AGENT` during token refresh.
+
+#### Provider Quotas, Catalog Updates & Protocol Hardening
+- **Cline & Synthetic Quota Tracking and Probes**: Added `getClineUsage` (`src/providers/runtime/cline/quota.ts`) for 5h session, 7d weekly, and monthly ClinePass limits; added `getSyntheticUsage` (`src/providers/catalog/synthetic/quota.ts`) for Subscription, Search (hourly), and Weekly quotas; and updated `SyntheticProvider.probeModels` to validate keys against `/v2/quotas` before fetching `/openai/v1/models`, alongside new Synthetic catalog models (`GLM 5.3`, `GLM 5.3 Flash`, `Kimi K3`, `DeepSeek V4.1 Flash`, `Qwen3.8 27B`, `GPT-OSS 120B`).
+- **Claude OAuth Probe, CLI Version & Model Capabilities**: Added `ClaudeProvider.probeModels` with `Bearer` + `oauth-2025-04-20` headers for OAuth tokens (`sk-ant-oat*`), added `resolveClaudeCliVersion` (default `2.1.322`, configurable via `MAPIGATE_CLAUDE_CLI_VERSION`), registered `claude-fable-5.2` / `claude-fable-5-2` capabilities and pricing, and added Antigravity `claude-sonnet-5.5` / `claude-opus-5.5` capability overrides.
+- **Mistral, NVIDIA & OpenCode Updates**: Added `mistral-large-4` (`1048576` context length, vision) and updated `mistral-large-latest`; expanded NVIDIA NIM models/capabilities (`nemotron-3.5-lightning-30b-a3b`, `nemotron-3.5-bolt-e4b`, `nemotron-3-nano-omni-30b-a3b-reasoning`, `poolside/laguna-xs-2.1`, `meta/llama-3.3-70b-instruct`, `deepseek-v4-flash`, `glm-5.2`) while stripping unsupported request fields (`NVIDIA_STRIP_FIELDS`); added `OpencodeGoProvider.probeModels` with deterministic `x-opencode-session` headers, `forgetOpencodeSession`, and 403/429 retry handling in `OpenCodeProvider`; and added `B`/`T` unit formatting in `UsageChart`.
+
+#### Protocol Adapters, Model Resolution & Resilience
+- **Anthropic/OpenAI Adapter & Billing Header Cleanup**: Added `stripAnthropicBillingHeader` to strip per-request billing headers from system prompts while preserving pending `cache_control` blocks, normalized `tool_result.status === "error"` into `is_error`, added `extractOpenAiContentText` and `extractMistralThinkingFromContent` for array/thinking content parts, and improved cache token accounting across `message_start` and `message_delta` in `streamAnthropicToOpenAi` and `streamState`.
+- **Credential-Aware Routing & Failover**: Added `ProviderRepository.hasActiveAccount` and updated `resolveTargetModelAndProvider` to prefer active providers with usable credentials before unconfigured fallbacks; added `IProvider.handleUpstreamError`, single-model failover on unsent 5xx/401/403/404 responses, and model-scoped lockout for NVIDIA NIM `degraded` 400 errors.
+
+### Fixes
+
+#### Antigravity Transport, Streaming Timeouts & Fetch Error Handling
+- **HTTP/1.1 Transport & Extended Stream Timeouts**: Added `DispatcherOptions` (`headersTimeoutMs`, `bodyTimeoutMs`, `allowH2`) and `resolveUpstreamAllowH2` / `resolveUpstreamHeadersTimeoutMs` across `proxyDispatcher.ts` and `dnsResolver.ts` (defaulting `allowH2` to `false` for HTTP/1.1), configured 600s+ streaming header and body timeouts in `executeAntigravity`, and moved `UND_ERR_HEADERS_TIMEOUT` from `STALE_SOCKET_ERROR_CODES` to `NON_STALE_SOCKET_ERROR_CODES` to prevent replaying slow upstream requests.
+- **Structured Fetch Error Mapping & Global Proxy Fallback**: Wrapped Antigravity upstream fetch calls in `dispatchFetch` to return structured `504` timeout, `499` client abort, and `502` sanitized errors (`formatUpstreamFetchError`), fell back to global endpoint `proxyUrl` settings when no provider proxy is configured, and guarded `provider.execute` exceptions in `singleModelExecutor.ts` and `fallbackStrategy.ts`.
+- **Prompt Rewrites & Schema Sanitization**: Rewrote Hermes Agent directive lines in `antigravity/schema.ts` to prevent spurious `429 RESOURCE_EXHAUSTED` rejections and stripped `~optional` from unsupported JSON Schema constraints.
+
+#### MITM Client Abort Propagation & Timeout Handling
+- **Abort Propagation & Loopback Dispatcher**: Added `createClientAbortSignal`, `getRouterDispatcher` (`headersTimeout: 0`, `bodyTimeout: 0`), and `clearRouterDispatcher` in `src/mitm/handlers/base.ts`, wired client abort cancellation into Antigravity, Copilot, and Kiro MITM interceptors, and set `server.requestTimeout = 0` in `src/server/index.ts`.
+
+### Refactor
+
+#### Kiro Region Normalization & Shared Probe Helpers
+- **Centralized `KIRO_DEFAULT_REGION`**: Added `KIRO_DEFAULT_REGION` (`us-east-1`) in `src/providers/runtime/kiro/constants.ts`, normalized and trimmed region strings across Kiro runtime modules, and made `region` optional in `buildKiroCreateResponseUrl`.
+- **Shared Probe & Token Utilities**: Extracted `unpackRawToken`, `mergeHeadersCaseInsensitive`, and `probeFetch` in `src/providers/core/base/` for shared use across provider `probeModels` and quota modules.
+
+### Chores
+
+#### IDE Client Version Updates
+- **Antigravity IDE Version & Changelist**: Updated `ANTIGRAVITY_IDE_VERSION` to `2.37.0` and `ANTIGRAVITY_CHANGELIST` to `1033035865` in `src/providers/runtime/antigravity/types.ts`.
+
 ## [0.6.6] - 2026-11-29
 
 ### Features
