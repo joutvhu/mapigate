@@ -52,6 +52,22 @@ test("pricing - resolves known and pattern-matched model pricing", () => {
   assert.equal(qwenTurbo.input, 0.05);
   assert.equal(qwenTurbo.output, 0.20);
 
+  const mimoProUltra = getPricingForModel("mimo", "mimo-v2.6-pro-ultraspeed");
+  assert.ok(mimoProUltra);
+  assert.equal(mimoProUltra.input, 4.35);
+  assert.equal(mimoProUltra.output, 8.7);
+  assert.equal(mimoProUltra.cached, 0.036);
+  assert.equal(mimoProUltra.reasoning, 8.7);
+  assert.equal(mimoProUltra.cache_creation, 4.35);
+
+  const mimoProUltraDash = getPricingForModel("mimo", "xiaomi/mimo-v2-6-pro-ultraspeed");
+  assert.ok(mimoProUltraDash);
+  assert.equal(mimoProUltraDash.input, 4.35);
+  assert.equal(mimoProUltraDash.output, 8.7);
+  assert.equal(mimoProUltraDash.cached, 0.036);
+  assert.equal(mimoProUltraDash.reasoning, 8.7);
+  assert.equal(mimoProUltraDash.cache_creation, 4.35);
+
   const mimoPro = getPricingForModel("mimo", "mimo-v2.6-pro");
   assert.ok(mimoPro);
   assert.equal(mimoPro.input, 0.435);
@@ -214,6 +230,141 @@ test("pricing - resolves known and pattern-matched model pricing", () => {
   assert.equal(gpt6Terra.input, 1.0);
   assert.equal(gpt6Terra.output, 5.0);
   assert.equal(gpt6Terra.cached, 0.05);
+
+  const gpt62Astra = getPricingForModel("codex", "codex/gpt-6.2-astra-high");
+  assert.ok(gpt62Astra);
+  assert.equal(gpt62Astra.input, 8.0);
+  assert.equal(gpt62Astra.output, 40.0);
+  assert.equal(gpt62Astra.cached, 0.4);
+  assert.equal(gpt62Astra.cache_creation, 10.0);
+
+  const gpt62Sol = getPricingForModel("openai", "gpt-6.2-sol");
+  assert.ok(gpt62Sol);
+  assert.equal(gpt62Sol.input, 2.0);
+  assert.equal(gpt62Sol.output, 10.0);
+  assert.equal(gpt62Sol.cached, 0.1);
+  assert.equal(gpt62Sol.cache_creation, 2.5);
+
+  const gpt6Astra = getPricingForModel("openai", "gpt-6-astra");
+  assert.ok(gpt6Astra);
+  assert.equal(gpt6Astra.input, 10.0);
+  assert.equal(gpt6Astra.output, 50.0);
+  assert.equal(gpt6Astra.cached, 1.0);
+
+  const gpt6Luna = getPricingForModel("openai", "gpt-6-luna");
+  assert.ok(gpt6Luna);
+  assert.equal(gpt6Luna.input, 0.1);
+  assert.equal(gpt6Luna.output, 0.5);
+  assert.equal(gpt6Luna.cached, 0.01);
+
+  const gpt60Sol = getPricingForModel("openai", "gpt-6-sol");
+  assert.ok(gpt60Sol);
+  assert.equal(gpt60Sol.input, 2.0);
+  assert.equal(gpt60Sol.output, 10.0);
+  assert.equal(gpt60Sol.cached, 0.2);
+
+  const gpt56Sol = getPricingForModel("openai", "gpt-5.6-sol");
+  assert.ok(gpt56Sol);
+  assert.equal(gpt56Sol.input, 5.0);
+  assert.equal(gpt56Sol.output, 30.0);
+  assert.equal(gpt56Sol.cached, 0.5);
+
+  const gpt56SolReview = getPricingForModel("codex", "codex/gpt-5.6-sol-review");
+  assert.ok(gpt56SolReview);
+  assert.equal(gpt56SolReview.input, 5.0);
+  assert.equal(gpt56SolReview.output, 30.0);
+  assert.equal(gpt56SolReview.cached, 0.5);
+
+  const gpt55Pro = getPricingForModel("openai", "gpt-5.5-pro");
+  assert.ok(gpt55Pro);
+  assert.equal(gpt55Pro.input, 30.0);
+  assert.equal(gpt55Pro.output, 180.0);
+
+  const gpt54Pro = getPricingForModel("openai", "gpt-5.4-pro");
+  assert.ok(gpt54Pro);
+  assert.equal(gpt54Pro.input, 30.0);
+  assert.equal(gpt54Pro.output, 180.0);
+
+  const gpt54Mini = getPricingForModel("openai", "gpt-5.4-mini");
+  assert.ok(gpt54Mini);
+  assert.equal(gpt54Mini.input, 0.75);
+  assert.equal(gpt54Mini.output, 4.5);
+  assert.equal(gpt54Mini.cached, 0.075);
+
+  const gpt54Nano = getPricingForModel("openai", "gpt-5.4-nano");
+  assert.ok(gpt54Nano);
+  assert.equal(gpt54Nano.input, 0.2);
+  assert.equal(gpt54Nano.output, 1.25);
+  assert.equal(gpt54Nano.cached, 0.02);
+
+  const gpt52 = getPricingForModel("openai", "gpt-5.2");
+  assert.ok(gpt52);
+  assert.equal(gpt52.input, 1.75);
+  assert.equal(gpt52.output, 14.0);
+  assert.equal(gpt52.cached, 0.175);
+
+  const gpt52Pro = getPricingForModel("openai", "gpt-5.2-pro");
+  assert.ok(gpt52Pro);
+  assert.equal(gpt52Pro.input, 21.0);
+  assert.equal(gpt52Pro.output, 168.0);
+
+  const gpt51 = getPricingForModel("openai", "gpt-5.1");
+  assert.ok(gpt51);
+  assert.equal(gpt51.input, 1.25);
+  assert.equal(gpt51.output, 10.0);
+  assert.equal(gpt51.cached, 0.125);
+
+  const gpt5 = getPricingForModel("openai", "gpt-5");
+  assert.ok(gpt5);
+  assert.equal(gpt5.input, 1.25);
+  assert.equal(gpt5.output, 10.0);
+  assert.equal(gpt5.cached, 0.125);
+
+  const gpt5Mini = getPricingForModel("openai", "gpt-5-mini");
+  assert.ok(gpt5Mini);
+  assert.equal(gpt5Mini.input, 0.25);
+  assert.equal(gpt5Mini.output, 2.0);
+  assert.equal(gpt5Mini.cached, 0.025);
+
+  const gpt5Nano = getPricingForModel("openai", "gpt-5-nano");
+  assert.ok(gpt5Nano);
+  assert.equal(gpt5Nano.input, 0.05);
+  assert.equal(gpt5Nano.output, 0.4);
+  assert.equal(gpt5Nano.cached, 0.005);
+
+  const gpt5Pro = getPricingForModel("openai", "gpt-5-pro");
+  assert.ok(gpt5Pro);
+  assert.equal(gpt5Pro.input, 15.0);
+  assert.equal(gpt5Pro.output, 120.0);
+
+  const gpt41 = getPricingForModel("openai", "gpt-4.1");
+  assert.ok(gpt41);
+  assert.equal(gpt41.input, 2.0);
+  assert.equal(gpt41.output, 8.0);
+  assert.equal(gpt41.cached, 0.5);
+
+  const gpt41Mini = getPricingForModel("openai", "gpt-4.1-mini");
+  assert.ok(gpt41Mini);
+  assert.equal(gpt41Mini.input, 0.4);
+  assert.equal(gpt41Mini.output, 1.6);
+  assert.equal(gpt41Mini.cached, 0.1);
+
+  const o3Pro = getPricingForModel("openai", "o3-pro");
+  assert.ok(o3Pro);
+  assert.equal(o3Pro.input, 20.0);
+  assert.equal(o3Pro.output, 80.0);
+
+  const o3 = getPricingForModel("openai", "o3");
+  assert.ok(o3);
+  assert.equal(o3.input, 2.0);
+  assert.equal(o3.output, 8.0);
+  assert.equal(o3.cached, 0.5);
+
+  const gpt6Cyber = getPricingForModel("openai", "gpt-6-cyber");
+  assert.ok(gpt6Cyber);
+  assert.equal(gpt6Cyber.input, 20.0);
+  assert.equal(gpt6Cyber.output, 100.0);
+  assert.equal(gpt6Cyber.cached, 2.0);
 
   const mmM3 = getPricingForModel("minimax", "MiniMax-M3");
   assert.ok(mmM3);
