@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.6.12] - 2026-12-05
+
+### Features
+
+#### Smart Quota Routing & Prompt Cache Affinity
+- **Smart Quota Selector (`smart-quota`)**: Added `SmartQuotaSelector` (`src/core/router/smartQuotaSelector.ts`), integrated it into `LoadBalancer` (`src/core/router/loadBalancer.ts`) and `ProviderDetailPage`, and added cycle-aware burn-pressure scoring with `MACRO_CONSERVE_THRESHOLD_PCT` (`25%`) so short-cycle (`< 168h`) quota is only capped when weekly/monthly headroom is scarce.
+- **Trial/Bonus Quotas, Cycle Reset & Family Wake-Up**: Added `filterRelevantGenericBuckets` to preserve active Free Trial and Bonus Pack quotas alongside exhausted base buckets, handled non-recurring/expired one-time buckets accurately, and scoped Antigravity/Agy local wake-up tracking by model family (`getWakeUpAccountKey`).
+- **Earliest-Reset Determinism & Cache Affinity**: Extracted `getAntigravityTargetBuckets` and `getEffectiveResetAtMs` in `src/core/router/earliestResetComparator.ts` to detect cycle rollovers while preserving short-TTL prompt cache stickiness, initialized missing `resetAtSnapshot` values, replaced `lastUsedAt` tie-breakers with deterministic `sortOrder` and `id` ordering, and extended `extractConversationPrefixHash` (`src/core/caching/promptCacheAffinity.ts`) to support Responses API `instructions`, `input` arrays, and roleless `input_text`/`text` items.
+
+#### Request Self-Healing, Streaming & Protocol Hardening
+- **Self-Healing Request Correction & Output Cap Memory**: Added `requestCorrector`, `historyRecordRepair`, and `outputCapMemory` under `src/core/resilience/` to sanitize invalid `tool_use` IDs and matching `tool_result` references, repair rejected conversation history records, and learn per-model `max_tokens` caps from upstream rejections.
+- **Ordered Tool Call Streaming & Chunk Emitter**: Added `OrderedToolCallBuffer` (`src/server/proxy/streaming/orderedToolCallBuffer.ts`) and `streamChunkEmitter` (`src/server/proxy/streaming/streamChunkEmitter.ts`) in `sseStreamer.ts` to buffer and emit parallel tool call deltas in deterministic index order.
+- **Schema Normalization, Regex Translation & Inline Tool Rescue**: Added `schemaRegexTranslate` (`src/core/adapters/helpers/schemaRegexTranslate.ts`) to convert `\p{Cc|Cf|Zl|Zp}` Unicode property escapes in tool schemas into explicit code-point ranges, added `serverToolHistory` and `toolSchemaNormalize`, extended `toolSchemaMap` and `responsesAdapter` for OpenAI Responses flat/namespaced tool definitions, and added shared `inlineToolRescue` (`src/providers/core/base/inlineToolRescue.ts`) for `nvidia`, `xiaomi-tokenplan`, and `mimo` providers alongside `openAiProvider` and `kimi` updates.
+
+#### Safe CLI Config Mutation & Claude Onboarding
+- **JSONC-Safe Config Helpers**: Added `stripJsonCommentsAndTrailingCommas`, `readJsonForUpdate`, `atomicWriteFileSync`, and `Atomics.wait` retry backoff in `renameWithRetrySync` (`src/cli/tools/helpers.ts`), and adopted `readJsonForUpdate` across `claude`, `cline`, `droid`, `openclaw`, and `opencode` configurators.
+- **Claude Timeout & Onboarding Persistence**: Added timeout and watchdog environment variables to Claude Code configurator templates and persisted `hasCompletedOnboarding` in `~/.claude.json`.
+
+#### Kiro, Antigravity & OpenAI Pricing Updates
+- **Kiro Runtime 1.6.42 Alignment**: Bumped `KIRO_IDE_VERSION` to `1.6.42` and `KIRO_KAS_VERSION` to `0.66.153`, expanded `mapKiroCreateResponseError` with `KIRO_STREAM_ERROR_TYPES`, `KIRO_FORBIDDEN_CODES`, and `KIRO_BAD_REQUEST_CODES` (mapping `INSUFFICIENT_MODEL_CAPACITY` to HTTP `429`), and tracked `activeToolIdx` in `streamKiroCreateResponse` when tool delta/completion events omit `item_id`.
+- **Antigravity Runtime 2.38.0 Alignment**: Bumped `ANTIGRAVITY_IDE_VERSION` to `2.38.0` and `ANTIGRAVITY_CHANGELIST` to `1035709027` in `src/providers/runtime/antigravity/types.ts`.
+- **OpenAI Model Pricing Updates**: Updated `MODEL_PRICING` in `src/core/usage/pricing.ts` to align input, output, cached, reasoning, and cache creation rates with current OpenAI pricing and added GPT-6.2, GPT-6, GPT-5.6, GPT-5.5, GPT-5.4, GPT-5.2, and Rosalind variants.
+
+### Fixes
+
+#### Quota Reset Evaluation & Sticky Exhaustion Checks
+- **Generic Quota Reset Detection**: Computed `hasReset` against `bucket.resetAt` and `now` in `getGenericQuotaMetrics` and forwarded `now` through `SequentialSelector.isAccountExhausted` and `LoadBalancer` sticky account checks so expired quota windows recover immediately.
+
+### Refactor
+
+#### Proxy Self-Heal Retry Extraction
+- **Shared Self-Heal Retry Helper**: Extracted `executeSelfHealRetry` into `src/server/proxy/executorHelpers.ts` and wired it into `singleModelExecutor.ts` to deduplicate `400`/`422` request correction and output-cap learning retries.
+
 ## [0.6.9] - 2026-12-01
 
 ### Features
