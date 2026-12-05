@@ -15,6 +15,7 @@ export const URGENT_BURN_PRESSURE_THRESHOLD = 1.5;
 export const LOCAL_WOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const WAKE_UP_COOLDOWN_MS = 120 * 1000; // 2 minutes anti-burst guard
 const MIN_EFFECTIVE_HOURS = 0.25; // 15 minutes floor to prevent division spikes
+const MACRO_CONSERVE_THRESHOLD_PCT = 25; // Only cap 5h pressure when macro (weekly/monthly) drops below ~1 session's share
 
 export interface AccountQuotaProfile {
   hasQuotaData: boolean;
@@ -165,7 +166,9 @@ function evaluateBuckets(
     }
 
     const effectivePct =
-      capSessionByMacro && cycleHours < 168 ? Math.min(remainingPct, macroCapPct) : remainingPct;
+      capSessionByMacro && cycleHours < 168 && macroCapPct < MACRO_CONSERVE_THRESHOLD_PCT
+        ? Math.min(remainingPct, macroCapPct)
+        : remainingPct;
 
     if (effectivePct > 0 && Number.isFinite(resetRemainingMs)) {
       const hoursRemaining = Math.max(resetRemainingMs / 3600000, MIN_EFFECTIVE_HOURS);

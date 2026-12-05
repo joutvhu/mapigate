@@ -449,3 +449,33 @@ test("SmartQuota - Antigravity scopes localWokenAt by model family", () => {
   assert.equal(geminiProf.isFullySleeping, false, "Gemini family should be locally woken");
   assert.equal(claudeProf.isFullySleeping, true, "Claude & GPT family on same account must remain sleeping");
 });
+
+test("SmartQuota - Macro cap only suppresses 5h urgency when weekly/monthly is scarce (< 25%)", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Ample weekly (50%, 5d left) + expiring 5h (90%, 2.5h left) -> pressure = 0.90 * (5 / 2.5) = 1.8 >= 1.5
+  const accAmpleWeekly = makeAccount("acc_ample_weekly", "claude", [
+    { label: "Session (5h)", remainingPercentage: 90, resetAt: now + 2.5 * 3600 * 1000 },
+    { label: "Weekly (7d)", remainingPercentage: 50, resetAt: now + 5 * 86400 * 1000 },
+  ]);
+
+  // Scarce weekly (15%, 5d left) + expiring 5h (90%, 2.5h left) -> capped to 15% -> pressure = 0.15 * 2 = 0.3 < 1.5
+  const accScarceWeekly = makeAccount("acc_scarce_weekly", "claude", [
+    { label: "Session (5h)", remainingPercentage: 90, resetAt: now + 2.5 * 3600 * 1000 },
+    { label: "Weekly (7d)", remainingPercentage: 15, resetAt: now + 5 * 86400 * 1000 },
+  ]);
+
+  const profAmple = SmartQuotaSelector.inspectAccountQuota(accAmpleWeekly, "claude", undefined, now);
+  const profScarce = SmartQuotaSelector.inspectAccountQuota(accScarceWeekly, "claude", undefined, now);
+
+  assert.ok(
+    profAmple.burnPressure >= URGENT_BURN_PRESSURE_THRESHOLD,
+    "With ample weekly headroom (50%), expiring 5h window must stay Tier 1 urgent"
+  );
+  assert.ok(
+    profScarce.burnPressure < URGENT_BURN_PRESSURE_THRESHOLD,
+    "With scarce weekly quota (15%), 5h pressure must be capped to conserve weekly"
+  );
+});
+
