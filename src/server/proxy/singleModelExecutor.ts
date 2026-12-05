@@ -6,7 +6,6 @@ import {
   recordResilienceSuccess,
   recordResilienceFailure,
   outputCapMemory,
-  proposeRequestCorrection,
 } from "../../core/resilience/index.js";
 import { ProviderRepository } from "../../storage/repositories/providerRepo.js";
 import { UsageRepository } from "../../storage/repositories/usageRepo.js";
@@ -27,7 +26,13 @@ import { ensureFreshCredentials } from "../../core/usage/tokenHelper.js";
 import fs from "node:fs";
 import path from "node:path";
 import { getDefaultDataDir } from "../../shared/constants/index.js";
-import { tryFailover, resolveTargetModelAndProvider, extractSessionId, extractSessionIdentityMessages } from "./executorHelpers.js";
+import {
+  tryFailover,
+  resolveTargetModelAndProvider,
+  extractSessionId,
+  extractSessionIdentityMessages,
+  executeSelfHealRetry,
+} from "./executorHelpers.js";
 
 /**
  * Safely clones upstream request body, including messages and their content blocks,
@@ -469,55 +474,22 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
         }
       }
 
-      if (
-        !upstreamRes.ok &&
-        (upstreamRes.status === 400 || upstreamRes.status === 422) &&
-        upstreamBody &&
-        typeof upstreamBody === "object" &&
-        !abortController.signal.aborted
-      ) {
-        const usedCorrectionSteps = new Set<string>();
-        let pendingLearnedCap: number | undefined;
-        for (
-          let healAttempt = 0;
-          healAttempt < 2 &&
-          !upstreamRes.ok &&
-          (upstreamRes.status === 400 || upstreamRes.status === 422) &&
-          !abortController.signal.aborted;
-          healAttempt++
-        ) {
-          const errPreview =
-            typeof upstreamRes.clone === "function"
-              ? await upstreamRes.clone().text().catch(() => "")
-              : await upstreamRes.text().catch(() => "");
-          cachedErrText = errPreview;
-          const correction = proposeRequestCorrection({
-            providerId: targetProviderId,
-            model: targetModel,
-            status: upstreamRes.status,
-            errorText: errPreview,
-            sentBody: upstreamBody,
-            usedSteps: usedCorrectionSteps,
-          });
-          if (!correction) break;
-          logger.warn(
-            reqTag,
-            `SELF-HEAL (${targetProviderId}/${targetModel}): ${correction.note}, retrying...`
-          );
-          if (correction.learnedCap !== undefined) {
-            pendingLearnedCap = correction.learnedCap;
-          }
-          upstreamBody = correction.body;
-          context.body = upstreamBody;
-          fetchOptions.body = JSON.stringify(upstreamBody);
-          cachedErrText = undefined;
-          await upstreamRes.body?.cancel().catch(() => {});
-          upstreamRes = await executeUpstreamFetch(upstreamUrl, fetchOptions, effectiveProxy);
-        }
-        if (upstreamRes.ok && pendingLearnedCap !== undefined) {
-          outputCapMemory.recordCap(targetProviderId, targetModel, pendingLearnedCap);
-        }
-      }
+      const healed = await executeSelfHealRetry({
+        upstreamRes,
+        upstreamUrl,
+        fetchOptions,
+        effectiveProxy,
+        upstreamBody,
+        context,
+        providerId: targetProviderId,
+        model: targetModel,
+        reqTag,
+        signal: abortController.signal,
+        executeFetch: executeUpstreamFetch,
+      });
+      upstreamRes = healed.upstreamRes;
+      upstreamBody = healed.upstreamBody;
+      cachedErrText = healed.cachedErrText;
     } catch (fetchErr: any) {
       if (timeoutSignal.aborted) {
         cb.releaseProbe();

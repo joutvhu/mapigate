@@ -53,14 +53,20 @@ function isValidJsonObjectOrEmpty(raw: string): boolean {
 export class OrderedToolCallBuffer {
   private readonly toolSchemas?: Map<string, JsonSchemaish>;
   private readonly maxBytes: number;
+  private readonly onBeforeRepair?: (chunk: any) => any;
   private readonly queue: QueueSlot[] = [];
   private readonly pending = new Map<string, PendingCall>();
   private readonly slots = new Map<string, QueueSlot>();
   private bufferedBytes = 0;
 
-  constructor(toolSchemas?: Map<string, JsonSchemaish>, maxBytes = MAX_TOOL_BUFFER_BYTES) {
+  constructor(
+    toolSchemas?: Map<string, JsonSchemaish>,
+    maxBytes = MAX_TOOL_BUFFER_BYTES,
+    onBeforeRepair?: (chunk: any) => any
+  ) {
     this.toolSchemas = toolSchemas;
     this.maxBytes = maxBytes;
+    this.onBeforeRepair = onBeforeRepair;
   }
 
   public get hasPending(): boolean {
@@ -245,9 +251,7 @@ export class OrderedToolCallBuffer {
         },
       };
 
-      OpenAiAdapter.repairToolCalls([assembledCall], this.toolSchemas);
-
-      slot.chunk = {
+      let sealedChunk: any = {
         id: call.metaId || `chatcmpl_${Date.now()}`,
         object: "chat.completion.chunk",
         ...(call.metaCreated !== undefined ? { created: call.metaCreated } : {}),
@@ -265,6 +269,16 @@ export class OrderedToolCallBuffer {
           },
         ],
       };
+
+      if (this.onBeforeRepair) {
+        sealedChunk = this.onBeforeRepair(sealedChunk);
+      }
+      const sealedCalls = sealedChunk?.choices?.[0]?.delta?.tool_calls;
+      if (Array.isArray(sealedCalls)) {
+        OpenAiAdapter.repairToolCalls(sealedCalls, this.toolSchemas);
+      }
+
+      slot.chunk = sealedChunk;
       slot.ready = true;
     }
     this.pending.clear();

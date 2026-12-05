@@ -7,6 +7,7 @@ import { ProviderRepository } from "../../storage/repositories/providerRepo.js";
 import { PROVIDER_REGISTRY, getRegistryProvider } from "../../shared/constants/providerRegistry.js";
 import { logger, LogSymbol } from "../../shared/logger.js";
 import { normalizeModelCompareKey } from "../../shared/utils/modelUtils.js";
+import { outputCapMemory, proposeRequestCorrection } from "../../core/resilience/index.js";
 
 export function tryFailover(
   providerId: string,
@@ -326,4 +327,80 @@ export function resolveTargetModelAndProvider(modelStr: string): {
     targetTag,
     is1mContext: Boolean(is1mContext),
   };
+}
+
+export async function executeSelfHealRetry(opts: {
+  upstreamRes: any;
+  upstreamUrl: string;
+  fetchOptions: any;
+  effectiveProxy: string;
+  upstreamBody: any;
+  context: { body: any };
+  providerId: string;
+  model: string;
+  reqTag: string;
+  signal: AbortSignal;
+  executeFetch: (url: string, options: any, proxy: string) => Promise<any>;
+}): Promise<{ upstreamRes: any; upstreamBody: any; cachedErrText?: string }> {
+  let { upstreamRes, upstreamBody } = opts;
+  let cachedErrText: string | undefined;
+
+  if (
+    upstreamRes.ok ||
+    (upstreamRes.status !== 400 && upstreamRes.status !== 422) ||
+    !upstreamBody ||
+    typeof upstreamBody !== "object" ||
+    opts.signal.aborted
+  ) {
+    return { upstreamRes, upstreamBody };
+  }
+
+  const usedSteps = new Set<string>();
+  let pendingLearnedCap: number | undefined;
+
+  for (
+    let attempt = 0;
+    attempt < 2 &&
+    !upstreamRes.ok &&
+    (upstreamRes.status === 400 || upstreamRes.status === 422) &&
+    !opts.signal.aborted;
+    attempt++
+  ) {
+    const errPreview =
+      typeof upstreamRes.clone === "function"
+        ? await upstreamRes.clone().text().catch(() => "")
+        : await upstreamRes.text().catch(() => "");
+    cachedErrText = errPreview;
+
+    const correction = proposeRequestCorrection({
+      providerId: opts.providerId,
+      model: opts.model,
+      status: upstreamRes.status,
+      errorText: errPreview,
+      sentBody: upstreamBody,
+      usedSteps,
+    });
+    if (!correction) break;
+
+    logger.warn(
+      opts.reqTag,
+      `SELF-HEAL (${opts.providerId}/${opts.model}): ${correction.note}, retrying...`
+    );
+    if (correction.learnedCap !== undefined) {
+      pendingLearnedCap = correction.learnedCap;
+    }
+
+    upstreamBody = correction.body;
+    opts.context.body = upstreamBody;
+    opts.fetchOptions.body = JSON.stringify(upstreamBody);
+    cachedErrText = undefined;
+    await upstreamRes.body?.cancel().catch(() => {});
+    upstreamRes = await opts.executeFetch(opts.upstreamUrl, opts.fetchOptions, opts.effectiveProxy);
+  }
+
+  if (upstreamRes.ok && pendingLearnedCap !== undefined) {
+    outputCapMemory.recordCap(opts.providerId, opts.model, pendingLearnedCap);
+  }
+
+  return { upstreamRes, upstreamBody, cachedErrText };
 }

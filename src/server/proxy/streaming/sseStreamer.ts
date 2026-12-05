@@ -11,10 +11,11 @@ import {
 import { logger, LogSymbol } from "../../../shared/logger.js";
 import type { ProviderRequestContext, IProvider, StreamExecutionResult } from "../../../providers/core/types.js";
 import { createStreamTrackingState } from "./streamState.js";
-import { OrderedToolCallBuffer } from "./orderedToolCallBuffer.js";
+import { OrderedToolCallBuffer, MAX_TOOL_BUFFER_BYTES } from "./orderedToolCallBuffer.js";
 import {
   emitAnthropicMessageStartIfNeeded,
   emitStreamChunkToClient,
+  flushPendingPreCommitChunks,
   type StreamEmitterState,
 } from "./streamChunkEmitter.js";
 import { reasoningCache } from "../../../core/caching/reasoningCache.js";
@@ -33,7 +34,10 @@ export async function pipeSseStream(
   }
 
   const state = createStreamTrackingState(rtkStats.compressedTokens || 0);
-  const requestTools = context.req?.body?.tools || context.body?.tools;
+  const requestTools =
+    Array.isArray(context.req?.body?.tools) && context.req.body.tools.length > 0
+      ? context.req.body.tools
+      : context.body?.tools;
   const toolSchemas = toolSchemaMap(requestTools);
   const toolNameSet = new Set(toolSchemas.keys());
 
@@ -98,27 +102,20 @@ export async function pipeSseStream(
     currentEventName: "",
     doneSent: false,
     hasCommittedClientOutput: false,
+    pendingPreCommitChunks: [],
     safeWrite,
   };
 
   const orderedToolBuffer =
-    targetFormat !== "claude" ? new OrderedToolCallBuffer(toolSchemas) : null;
-
-  const emitSealedOrRawChunk = (
-    chunk: any,
-    rawLineForPassthrough: string | null,
-    wasModified: boolean
-  ) => {
-    let targetChunk = chunk;
-    let modified = wasModified;
-    // Re-run provider chunk post-processing on newly sealed chunks so split
-    // JSON keys (e.g. NIM parameter aliases) are restored on the full payload.
-    if (wasModified && !rawLineForPassthrough && provider.transformResponseChunk) {
-      targetChunk = provider.transformResponseChunk(targetChunk, context);
-      modified = true;
-    }
-    emitStreamChunkToClient(emitter, targetChunk, rawLineForPassthrough, modified);
-  };
+    targetFormat !== "claude"
+      ? new OrderedToolCallBuffer(
+          toolSchemas,
+          MAX_TOOL_BUFFER_BYTES,
+          provider.transformResponseChunk
+            ? (sealedChunk) => provider.transformResponseChunk!(sealedChunk, context)
+            : undefined
+        )
+      : null;
 
   try {
     let firstRead: Awaited<ReturnType<typeof reader.read>>;
@@ -178,9 +175,10 @@ export async function pipeSseStream(
           emitter.currentEventName = "";
           if (orderedToolBuffer) {
             for (const flushed of orderedToolBuffer.flushOnEnd()) {
-              emitSealedOrRawChunk(flushed, null, true);
+              emitStreamChunkToClient(emitter, flushed, null, true);
             }
           }
+          flushPendingPreCommitChunks(emitter);
           if (clientFormat === "openai") {
             emitter.doneSent = true;
             safeWrite("data: [DONE]\n\n");
@@ -223,7 +221,8 @@ export async function pipeSseStream(
           const readyChunks = orderedToolBuffer.feed(jsonChunk);
           for (const readyChunk of readyChunks) {
             const isOriginal = readyChunk === jsonChunk;
-            emitSealedOrRawChunk(
+            emitStreamChunkToClient(
+              emitter,
               readyChunk,
               isOriginal ? rawLine : null,
               chunkModified || !isOriginal
@@ -238,9 +237,10 @@ export async function pipeSseStream(
     if (!clientDisconnected && !clientRes?.writableEnded && !clientRes?.destroyed) {
       if (orderedToolBuffer && orderedToolBuffer.hasPending) {
         for (const flushed of orderedToolBuffer.flushOnEnd()) {
-          emitSealedOrRawChunk(flushed, null, true);
+          emitStreamChunkToClient(emitter, flushed, null, true);
         }
       }
+      flushPendingPreCommitChunks(emitter);
       if (clientFormat === "responses" && emitter.responsesState) {
         for (const ev of finalizeResponsesStream(emitter.responsesState)) {
           safeWrite(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`);

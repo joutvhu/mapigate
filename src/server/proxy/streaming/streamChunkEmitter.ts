@@ -29,6 +29,24 @@ function ensureStreamToolCallIds(chunk: any, tracker: StreamToolCallTracker): bo
   return changed;
 }
 
+function isRoleOnlyOrEmptyDelta(chunk: any): boolean {
+  if (!chunk || typeof chunk !== "object" || chunk.usage) return false;
+  if (!Array.isArray(chunk.choices) || chunk.choices.length === 0) return false;
+  for (const choice of chunk.choices) {
+    if (!choice || typeof choice !== "object") continue;
+    if (choice.finish_reason !== undefined && choice.finish_reason !== null) return false;
+    const delta = choice.delta;
+    if (!delta || typeof delta !== "object") continue;
+    for (const [k, v] of Object.entries(delta)) {
+      if (k === "role") continue;
+      if (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && v !== "") {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 export interface StreamEmitterState {
   clientFormat: "openai" | "anthropic" | "responses";
   targetFormat: string;
@@ -44,7 +62,21 @@ export interface StreamEmitterState {
   currentEventName: string;
   doneSent: boolean;
   hasCommittedClientOutput: boolean;
+  pendingPreCommitChunks: Array<{ chunk: any; rawLine: string | null; chunkModified: boolean }>;
   safeWrite: (data: string) => boolean;
+}
+
+export function flushPendingPreCommitChunks(emitter: StreamEmitterState): void {
+  if (emitter.pendingPreCommitChunks.length === 0) return;
+  const queued = emitter.pendingPreCommitChunks.splice(0);
+  for (const item of queued) {
+    emitter.hasCommittedClientOutput = true;
+    if (item.rawLine && !emitter.provider.transformResponseChunk && !item.chunkModified) {
+      emitter.safeWrite(item.rawLine + "\n\n");
+    } else {
+      emitter.safeWrite(`data: ${JSON.stringify(item.chunk)}\n\n`);
+    }
+  }
 }
 
 export function emitAnthropicMessageStartIfNeeded(emitter: StreamEmitterState): void {
@@ -162,6 +194,22 @@ export function emitStreamChunkToClient(
     }
     return;
   }
+
+  if (
+    !emitter.hasCommittedClientOutput &&
+    emitter.clientFormat === "openai" &&
+    isRoleOnlyOrEmptyDelta(emittedChunk)
+  ) {
+    emitter.currentEventName = "";
+    emitter.pendingPreCommitChunks.push({
+      chunk: emittedChunk,
+      rawLine: rawLineForPassthrough,
+      chunkModified,
+    });
+    return;
+  }
+
+  flushPendingPreCommitChunks(emitter);
 
   if (emitter.currentEventName && emitter.clientFormat === "anthropic") {
     emitter.hasCommittedClientOutput = true;

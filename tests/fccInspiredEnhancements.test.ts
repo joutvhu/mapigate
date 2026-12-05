@@ -635,3 +635,207 @@ test("CLI config safety - BOM/JSONC stripping, readJsonForUpdate error guard, an
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("pipeSseStream - openai->openai defers headers on role-only delta and catches chunk-2 error", async () => {
+  const chunks: string[] = [];
+  const mockRes: any = {
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    setHeader() {
+      this.headersSent = true;
+    },
+    flushHeaders() {
+      this.headersSent = true;
+    },
+    write(data: string) {
+      this.headersSent = true;
+      chunks.push(data);
+      return true;
+    },
+    end() {
+      this.writableEnded = true;
+    },
+    once() {},
+    removeListener() {},
+  };
+
+  const stream = new ReadableStream({
+    start(controller) {
+      const enc = new TextEncoder();
+      controller.enqueue(
+        enc.encode('data: {"id":"1","choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n')
+      );
+      controller.enqueue(
+        enc.encode('data: {"error":{"message":"Capacity exceeded","type":"rate_limit_error"}}\n\n')
+      );
+      controller.close();
+    },
+  });
+
+  const dummyProvider: IProvider = {
+    id: "test",
+    name: "Test",
+    buildUrl: () => "http://test",
+    buildHeaders: () => ({}),
+    transformRequestBody: (ctx) => ctx.body,
+  };
+
+  await assert.rejects(
+    async () => {
+      await pipeSseStream(
+        new Response(stream, { status: 200 }),
+        mockRes,
+        {
+          req: {} as any,
+          res: mockRes,
+          targetModel: "gpt-4o",
+          clientFormat: "openai",
+          targetFormat: "openai",
+          body: { stream: true },
+          is1mContext: false,
+          reqTag: "TEST",
+          requestId: "req-oai-preheader",
+          startTime: Date.now(),
+          clientTool: "test",
+          rawModel: "gpt-4o",
+          rtkStats: { compressedTokens: 0, tokensSaved: 0 },
+        },
+        dummyProvider
+      );
+    },
+    (err: any) => err.status === 429
+  );
+  assert.equal(mockRes.headersSent, false);
+  assert.equal(chunks.length, 0);
+});
+
+test("pipeSseStream + NvidiaProvider - restores alias BEFORE repairToolCalls and never double-transforms non-sealed chunks", async () => {
+  const baseProvider = new NvidiaProvider();
+  let chunkTransformCalls = 0;
+  const spiedProvider: IProvider = {
+    id: baseProvider.id,
+    name: baseProvider.name,
+    buildUrl: (ctx) => baseProvider.buildUrl(ctx),
+    buildHeaders: (ctx) => baseProvider.buildHeaders(ctx),
+    transformRequestBody: (ctx) => baseProvider.transformRequestBody(ctx),
+    transformResponseChunk(chunk, ctx) {
+      chunkTransformCalls++;
+      return baseProvider.transformResponseChunk(chunk, ctx);
+    },
+  };
+
+  const chunks: string[] = [];
+  const mockRes: any = {
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    setHeader() {
+      this.headersSent = true;
+    },
+    flushHeaders() {
+      this.headersSent = true;
+    },
+    write(data: string) {
+      this.headersSent = true;
+      chunks.push(data);
+      return true;
+    },
+    end() {
+      this.writableEnded = true;
+    },
+    once() {},
+    removeListener() {},
+  };
+
+  const originalTools = [
+    {
+      type: "function",
+      function: {
+        name: "filter_tool",
+        parameters: {
+          type: "object",
+          properties: {
+            type: { type: "array", items: { type: "string" } },
+          },
+        },
+      },
+    },
+  ];
+  const context: any = {
+    req: { body: { tools: originalTools } },
+    res: mockRes,
+    targetModel: "meta/llama-3.3-70b-instruct",
+    clientFormat: "openai",
+    targetFormat: "openai",
+    body: {
+      model: "meta/llama-3.3-70b-instruct",
+      stream: true,
+      tools: structuredClone(originalTools),
+    },
+    is1mContext: false,
+    reqTag: "TEST",
+    requestId: "req-nim-order",
+    startTime: Date.now(),
+    clientTool: "test",
+    rawModel: "meta/llama-3.3-70b-instruct",
+    rtkStats: { compressedTokens: 0, tokensSaved: 0 },
+  };
+  context.body = spiedProvider.transformRequestBody(context);
+
+  // Double-encoded array inside aliased `_mpg_arg_type`, split across 2 deltas, plus 1 text+finish chunk
+  const stream = new ReadableStream({
+    start(controller) {
+      const enc = new TextEncoder();
+      controller.enqueue(
+        enc.encode(
+          'data: {"id":"cmpl-1","choices":[{"index":0,"delta":{"content":"Ok","tool_calls":[{"index":0,"id":"call_1","function":{"name":"filter_tool","arguments":"{\\"_mpg_arg"}}]},"finish_reason":null}]}\n\n'
+        )
+      );
+      controller.enqueue(
+        enc.encode(
+          'data: {"id":"cmpl-1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"_type\\":\\"[\\\\\\"a\\\\\\",\\\\\\"b\\\\\\"]\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n'
+        )
+      );
+      controller.enqueue(enc.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+
+  await pipeSseStream(new Response(stream, { status: 200 }), mockRes, context, spiedProvider);
+  // 2 incoming chunks + 1 sealed tool chunk = 3 calls (nonToolDelta and finish chunk were NOT double-transformed)
+  assert.equal(chunkTransformCalls, 3);
+
+  const dataLines = chunks
+    .join("")
+    .split("\n")
+    .filter((l) => l.startsWith("data:") && !l.includes("[DONE]"))
+    .map((l) => JSON.parse(l.slice(5).trim()));
+
+  const toolChunk = dataLines.find((c) => c.choices?.[0]?.delta?.tool_calls);
+  assert.ok(toolChunk);
+  const parsedArgs = JSON.parse(toolChunk.choices[0].delta.tool_calls[0].function.arguments);
+  // Restored `_mpg_arg_type` -> `type` AND repaired double-encoded JSON string -> string[]
+  assert.deepEqual(parsedArgs, { type: ["a", "b"] });
+});
+
+test("RequestCorrector - repairRejectedHistoryRecord cascades Anthropic tool_use.id -> tool_result.tool_use_id", () => {
+  const fixed = proposeRequestCorrection({
+    providerId: "anthropic",
+    model: "claude-sonnet-4-6",
+    status: 400,
+    errorText: "Invalid messages[0].id: must contain only letters, digits, '-' or '_'",
+    sentBody: {
+      model: "claude-sonnet-4-6",
+      messages: [
+        { role: "assistant", content: [{ type: "tool_use", id: "bad/anth:1", name: "bash", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "bad/anth:1", content: "done" }] },
+      ],
+    },
+    usedSteps: new Set(),
+  });
+  assert.equal(fixed?.step, "history_record");
+  const newId = fixed!.body.messages[0].content[0].id;
+  assert.match(newId, /^rs_[a-f0-9]{24}$/);
+  assert.equal(fixed!.body.messages[1].content[0].tool_use_id, newId);
+});

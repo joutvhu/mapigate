@@ -179,6 +179,28 @@ export function repairRejectedHistoryRecord(
           item.call_id = replacement;
           changed = true;
         }
+        if (Array.isArray(item.content)) {
+          for (const block of item.content) {
+            if (!block || typeof block !== "object") continue;
+            if (
+              block.type === "tool_use" &&
+              typeof block.id === "string" &&
+              !/^[A-Za-z0-9_-]+$/.test(block.id)
+            ) {
+              const replacement = shortHashId(block.id);
+              renamedToolIds.set(block.id, replacement);
+              block.id = replacement;
+              changed = true;
+            } else if (
+              block.type === "tool_result" &&
+              typeof block.tool_use_id === "string" &&
+              renamedToolIds.has(block.tool_use_id)
+            ) {
+              block.tool_use_id = renamedToolIds.get(block.tool_use_id);
+              changed = true;
+            }
+          }
+        }
       }
 
       if (invalidSignature) {
