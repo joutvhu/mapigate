@@ -31,14 +31,15 @@ export class SequentialSelector {
   public static isAccountExhausted(
     account: ProviderAccount,
     providerId: string,
-    targetModel?: string
+    targetModel?: string,
+    now: number = Date.now()
   ): boolean {
     const pId = providerId.toLowerCase();
     if (pId === "antigravity" || pId === "agy") {
-      const m = getAntigravityMetrics(account, targetModel);
+      const m = getAntigravityMetrics(account, targetModel, now);
       return m.hasQuotaData && m.isExhausted;
     }
-    const g = getGenericQuotaMetrics(account);
+    const g = getGenericQuotaMetrics(account, now);
     return Boolean(g && g.hasQuotaData && g.isExhausted);
   }
 

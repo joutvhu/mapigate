@@ -702,3 +702,85 @@ test("LoadBalancer - Earliest Reset preserves prompt cache within 5-minute TTL f
   assert.equal(pickAfterIdle?.id, acc2, "After 5-minute cache TTL expires, must re-evaluate to acc2");
 });
 
+test("LoadBalancer - Earliest Reset captures resetAtSnapshot once populated and detects rollover within active session", () => {
+  LoadBalancer.reset();
+
+  const providerId = `claude_er_snapshot_${Date.now()}`;
+  const t0 = Date.now();
+
+  ProviderRepository.saveProvider({
+    id: providerId,
+    name: "Claude ER Snapshot Test",
+    baseUrl: "https://api.anthropic.com",
+    format: "anthropic",
+    isActive: true,
+    priority: 1,
+    models: ["claude-sonnet-4-5"],
+    strategy: "earliest-reset",
+    createdAt: t0,
+    updatedAt: t0,
+  });
+
+  const acc1 = `acc_er_snap_1_${Date.now()}`;
+  const acc2 = `acc_er_snap_2_${Date.now()}`;
+  ProviderRepository.addAccount({ id: acc1, providerId, name: "Snap 1", rawApiKey: "tok-1" });
+  ProviderRepository.addAccount({ id: acc2, providerId, name: "Snap 2", rawApiKey: "tok-2" });
+
+  // Initially acc1 is 100% with resetAt: null, acc2 resets in 3 days
+  ProviderRepository.updateCachedQuota(
+    acc1,
+    JSON.stringify({
+      accountId: acc1,
+      providerId,
+      quotas: [{ label: "Weekly (7d)", remainingPercentage: 100, resetAt: null }],
+    }),
+    t0
+  );
+  ProviderRepository.updateCachedQuota(
+    acc2,
+    JSON.stringify({
+      accountId: acc2,
+      providerId,
+      quotas: [{ label: "Weekly (7d)", remainingPercentage: 50, resetAt: t0 + 3 * 86400 * 1000 }],
+    }),
+    t0
+  );
+
+  // Exclude acc2 on Turn 1 so sticky binds to acc1 while resetAt is still null
+  const sessionId = "er_snapshot_sess";
+  const pick1 = LoadBalancer.pickAccount(providerId, {
+    sessionId,
+    excludeAccountIds: new Set([acc2]),
+    now: t0,
+  });
+  assert.equal(pick1?.id, acc1);
+
+  // Quota refreshes for acc1: resetAt is now t0 + 1h (earlier than acc2's 3d)
+  ProviderRepository.updateCachedQuota(
+    acc1,
+    JSON.stringify({
+      accountId: acc1,
+      providerId,
+      quotas: [{ label: "Weekly (7d)", remainingPercentage: 95, resetAt: t0 + 3600 * 1000 }],
+    }),
+    t0
+  );
+
+  // Turn 2 within 5m TTL stays on acc1 and backfills resetAtSnapshot
+  const pick2 = LoadBalancer.pickAccount(providerId, { sessionId, now: t0 + 60_000 });
+  assert.equal(pick2?.id, acc1);
+
+  // Turn 3: acc1 rolls over to a new 7-day cycle (now + 7d) within 5m of Turn 2 -> MUST detect rollover and switch to acc2!
+  ProviderRepository.updateCachedQuota(
+    acc1,
+    JSON.stringify({
+      accountId: acc1,
+      providerId,
+      quotas: [{ label: "Weekly (7d)", remainingPercentage: 100, resetAt: t0 + 7 * 86400 * 1000 }],
+    }),
+    t0
+  );
+  const pick3 = LoadBalancer.pickAccount(providerId, { sessionId, now: t0 + 120_000 });
+  assert.equal(pick3?.id, acc2, "Backfilled resetAtSnapshot must detect cycle rollover and switch to acc2");
+});
+

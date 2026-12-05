@@ -83,11 +83,23 @@ function filterRelevantGenericBuckets(
   return filtered.length > 0 ? filtered : constrained;
 }
 
+function getWakeUpAccountKey(accountId: string, providerId?: string, targetModel?: string): string {
+  const pId = (providerId || "").toLowerCase();
+  if (pId === "antigravity" || pId === "agy") {
+    if (targetModel && /argon/i.test(targetModel)) return `${accountId}:argon`;
+    if (targetModel && /claude|gpt/i.test(targetModel)) return `${accountId}:claude_gpt`;
+    if (targetModel && /gemini/i.test(targetModel)) return `${accountId}:gemini`;
+    return `${accountId}:default`;
+  }
+  return accountId;
+}
+
 function evaluateBuckets(
   buckets: Array<{ bucket: NormalizedQuotaItem; cycleHours?: number }>,
   accountId: string,
   providerId: string,
-  now: number
+  now: number,
+  capSessionByMacro: boolean = false
 ): {
   burnPressure: number;
   activeBucketsCount: number;
@@ -100,6 +112,20 @@ function evaluateBuckets(
   let sleepingBucketsCount = 0;
   let minResetRemainingMs = Infinity;
   let anyBucketExhausted = false;
+  let macroCapPct = 100;
+
+  if (capSessionByMacro) {
+    for (const { bucket } of buckets) {
+      if (/weekly|7d|7_day|month/i.test(bucket.label)) {
+        const ts = toEpochMs(bucket.resetAt);
+        const hasReset = ts !== null && ts <= now;
+        const { remainingPct } = getBucketRemaining(bucket, hasReset);
+        if (remainingPct < macroCapPct) {
+          macroCapPct = remainingPct;
+        }
+      }
+    }
+  }
 
   for (const { bucket, cycleHours: explicitCycleHours } of buckets) {
     const ts = toEpochMs(bucket.resetAt);
@@ -138,9 +164,12 @@ function evaluateBuckets(
       minResetRemainingMs = resetRemainingMs;
     }
 
-    if (remainingPct > 0 && Number.isFinite(resetRemainingMs)) {
+    const effectivePct =
+      capSessionByMacro && cycleHours < 168 ? Math.min(remainingPct, macroCapPct) : remainingPct;
+
+    if (effectivePct > 0 && Number.isFinite(resetRemainingMs)) {
       const hoursRemaining = Math.max(resetRemainingMs / 3600000, MIN_EFFECTIVE_HOURS);
-      const pressure = (remainingPct / 100) * (cycleHours / hoursRemaining);
+      const pressure = (effectivePct / 100) * (cycleHours / hoursRemaining);
       if (pressure > maxBurnPressure) {
         maxBurnPressure = pressure;
       }
@@ -173,11 +202,17 @@ export class SmartQuotaSelector {
     }
   }
 
-  public static isLocallyWoken(accountId: string, now: number = Date.now()): boolean {
-    const ts = this.localWokenAt.get(accountId);
+  public static isLocallyWoken(
+    accountId: string,
+    now: number = Date.now(),
+    providerId?: string,
+    targetModel?: string
+  ): boolean {
+    const key = getWakeUpAccountKey(accountId, providerId, targetModel);
+    const ts = this.localWokenAt.get(key);
     if (ts === undefined) return false;
     if (now - ts >= LOCAL_WOKEN_TTL_MS) {
-      this.localWokenAt.delete(accountId);
+      this.localWokenAt.delete(key);
       return false;
     }
     return true;
@@ -187,9 +222,11 @@ export class SmartQuotaSelector {
     accountId: string,
     providerId: string,
     now: number = Date.now(),
-    recordProviderCooldown: boolean = true
+    recordProviderCooldown: boolean = true,
+    targetModel?: string
   ): void {
-    this.localWokenAt.set(accountId, now);
+    const key = getWakeUpAccountKey(accountId, providerId, targetModel);
+    this.localWokenAt.set(key, now);
     if (recordProviderCooldown) {
       this.lastProviderWakeUpAt.set(providerId, now);
     }
@@ -214,7 +251,7 @@ export class SmartQuotaSelector {
 
     const pId = providerId.toLowerCase();
     const isAntigravity = pId === "antigravity" || pId === "agy";
-    const locallyWoken = this.isLocallyWoken(account.id, now);
+    const locallyWoken = this.isLocallyWoken(account.id, now, providerId, targetModel);
 
     if (isAntigravity) {
       const agMetrics = getAntigravityMetrics(account, targetModel, now);
@@ -230,7 +267,7 @@ export class SmartQuotaSelector {
         for (const q of quotaResult.quotas) taggedBuckets.push({ bucket: q });
       }
 
-      const evalRes = evaluateBuckets(taggedBuckets, account.id, providerId, now);
+      const evalRes = evaluateBuckets(taggedBuckets, account.id, providerId, now, false);
       const isFullySleeping =
         !agMetrics.isExhausted &&
         evalRes.activeBucketsCount === 0 &&
@@ -270,7 +307,8 @@ export class SmartQuotaSelector {
       relevant.map((bucket) => ({ bucket })),
       account.id,
       providerId,
-      now
+      now,
+      true
     );
 
     const isExhausted = evalRes.anyBucketExhausted;
@@ -306,7 +344,7 @@ export class SmartQuotaSelector {
       const single = pool[0];
       const profile = this.inspectAccountQuota(single, providerId, targetModel, now);
       if (profile.isFullySleeping) {
-        this.markLocallyWoken(single.id, providerId, now, true);
+        this.markLocallyWoken(single.id, providerId, now, true, targetModel);
       }
       return single;
     }
@@ -357,7 +395,7 @@ export class SmartQuotaSelector {
     if (tier2.length > 0 && (wakeCooldownReady || tier3.length === 0)) {
       tier2.sort((a, b) => compareDeterministicTie(a.account, b.account));
       const chosen = tier2[0].account;
-      this.markLocallyWoken(chosen.id, providerId, now, true);
+      this.markLocallyWoken(chosen.id, providerId, now, true, targetModel);
       return chosen;
     }
 
@@ -389,7 +427,7 @@ export class SmartQuotaSelector {
     // Fallback (should not reach here)
     tier2.sort((a, b) => compareDeterministicTie(a.account, b.account));
     const chosen = tier2[0].account;
-    this.markLocallyWoken(chosen.id, providerId, now, true);
+    this.markLocallyWoken(chosen.id, providerId, now, true, targetModel);
     return chosen;
   }
 }

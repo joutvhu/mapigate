@@ -194,21 +194,30 @@ export class LoadBalancer {
       if (entry) {
         const found = pool.find((a) => a.id === entry.accountId);
         if (found) {
-          const exhausted = SequentialSelector.isAccountExhausted(found, providerId, targetModel);
+          const smartProfile =
+            strategy === "smart-quota"
+              ? SmartQuotaSelector.inspectAccountQuota(found, providerId, targetModel, now)
+              : undefined;
+          const exhausted = smartProfile
+            ? smartProfile.isExhausted
+            : SequentialSelector.isAccountExhausted(found, providerId, targetModel, now);
+
           let rolledOver = false;
-          if (!exhausted && strategy === "earliest-reset" && entry.resetAtSnapshot != null) {
+          let nextSnapshot = entry.resetAtSnapshot;
+          if (!exhausted && strategy === "earliest-reset") {
             const currentResetAt = getEffectiveResetAtMs(found, providerId, targetModel, now);
-            if (currentResetAt != null && currentResetAt - entry.resetAtSnapshot > 60_000) {
-              rolledOver = true;
+            if (entry.resetAtSnapshot != null) {
+              if (currentResetAt != null && currentResetAt - entry.resetAtSnapshot > 60_000) {
+                rolledOver = true;
+              }
+            } else if (currentResetAt != null) {
+              nextSnapshot = currentResetAt;
             }
           }
           if (!exhausted && !rolledOver) {
-            this.setStickyAccount(providerId, cacheAffinityKey, found.id, entry.resetAtSnapshot, now);
-            if (strategy === "smart-quota") {
-              const prof = SmartQuotaSelector.inspectAccountQuota(found, providerId, targetModel, now);
-              if (prof.isFullySleeping) {
-                SmartQuotaSelector.markLocallyWoken(found.id, providerId, now, false);
-              }
+            this.setStickyAccount(providerId, cacheAffinityKey, found.id, nextSnapshot, now);
+            if (smartProfile?.isFullySleeping) {
+              SmartQuotaSelector.markLocallyWoken(found.id, providerId, now, false, targetModel);
             }
             ProviderRepository.recordAccountUsed(found.id);
             return found;

@@ -339,3 +339,113 @@ test("LoadBalancer - Smart Quota preserves prompt cache for 5-min TTL and re-eva
   });
   assert.equal(pickFailover?.id, acc1, "On 429 failover, session switches to healthy acc1");
 });
+
+test("SmartQuota - Caps generic 5h burn pressure by weekly remaining and preserves sticky when auxiliary buckets are 0%", () => {
+  LoadBalancer.reset();
+  const providerId = `codex_smart_aux_${Date.now()}`;
+  const t0 = Date.now();
+
+  ProviderRepository.saveProvider({
+    id: providerId,
+    name: "Codex Smart Quota Aux Test",
+    baseUrl: "https://chatgpt.com/backend-api",
+    format: "openai",
+    isActive: true,
+    priority: 1,
+    models: ["gpt-5.3-codex"],
+    strategy: "smart-quota",
+    createdAt: t0,
+    updatedAt: t0,
+  });
+
+  const acc1 = `acc_codex_1_${Date.now()}`;
+  const acc2 = `acc_codex_2_${Date.now()}`;
+  ProviderRepository.addAccount({ id: acc1, providerId, name: "Codex 1", rawApiKey: "tok-1" });
+  ProviderRepository.addAccount({ id: acc2, providerId, name: "Codex 2", rawApiKey: "tok-2" });
+
+  // acc1: Session 90% (2h left) BUT Weekly only 5% (5d left) + auxiliary Code Review 0%
+  // Must NOT be pushed to Tier 1 because Weekly caps effective 5h burn, and must NOT be marked exhausted due to Code Review 0%
+  ProviderRepository.updateCachedQuota(
+    acc1,
+    JSON.stringify({
+      accountId: acc1,
+      providerId,
+      quotas: [
+        { label: "Session (5h)", remainingPercentage: 90, resetAt: t0 + 2 * 3600 * 1000 },
+        { label: "Weekly (7d)", remainingPercentage: 5, resetAt: t0 + 5 * 86400 * 1000 },
+        { label: "Code Review (Session)", remainingPercentage: 0, resetAt: t0 + 3600 * 1000 },
+      ],
+    }),
+    t0
+  );
+
+  // acc2: Session 80% (4h left), Weekly 80% (6d left)
+  ProviderRepository.updateCachedQuota(
+    acc2,
+    JSON.stringify({
+      accountId: acc2,
+      providerId,
+      quotas: [
+        { label: "Session (5h)", remainingPercentage: 80, resetAt: t0 + 4 * 3600 * 1000 },
+        { label: "Weekly (7d)", remainingPercentage: 80, resetAt: t0 + 6 * 86400 * 1000 },
+      ],
+    }),
+    t0
+  );
+
+  const prof1 = SmartQuotaSelector.inspectAccountQuota(
+    ProviderRepository.getAccountById(acc1)!,
+    providerId,
+    "gpt-5.3-codex",
+    t0
+  );
+  assert.equal(prof1.isExhausted, false, "Auxiliary Code Review 0% must not mark Codex account exhausted");
+  assert.ok(
+    prof1.burnPressure < URGENT_BURN_PRESSURE_THRESHOLD,
+    "5h pressure must be capped by Weekly 5% instead of spiking to Tier 1"
+  );
+
+  // Start a sticky session on acc1 directly via a fresh session when acc2 is excluded, then un-exclude acc2
+  const sessionId = "codex_sticky_sess";
+  const pick1 = LoadBalancer.pickAccount(providerId, {
+    sessionId,
+    targetModel: "gpt-5.3-codex",
+    excludeAccountIds: new Set([acc2]),
+    now: t0,
+  });
+  assert.equal(pick1?.id, acc1);
+
+  // Next turn within 5m TTL with both accounts eligible -> sticky MUST keep acc1 despite Code Review 0%
+  const pick2 = LoadBalancer.pickAccount(providerId, {
+    sessionId,
+    targetModel: "gpt-5.3-codex",
+    now: t0 + 60_000,
+  });
+  assert.equal(pick2?.id, acc1, "Sticky check must use filtered smart-quota exhaustion and stay on acc1");
+});
+
+test("SmartQuota - Antigravity scopes localWokenAt by model family", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  const accA = makeAccount(
+    "acc_ag_fam_a",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", remainingPercentage: 100, resetAt: null },
+      { label: "Gemini (Weekly)", remainingPercentage: 100, resetAt: null },
+      { label: "Claude & GPT (5h)", remainingPercentage: 100, resetAt: null },
+      { label: "Claude & GPT (Weekly)", remainingPercentage: 100, resetAt: null },
+    ],
+    { sortOrder: 0 }
+  );
+
+  // Wake Gemini family on accA
+  SmartQuotaSelector.pickSmartQuotaAccount("antigravity", [accA], "gemini-2.5-pro", undefined, now);
+
+  const geminiProf = SmartQuotaSelector.inspectAccountQuota(accA, "antigravity", "gemini-2.5-pro", now + 1000);
+  const claudeProf = SmartQuotaSelector.inspectAccountQuota(accA, "antigravity", "claude-sonnet-4-5", now + 1000);
+
+  assert.equal(geminiProf.isFullySleeping, false, "Gemini family should be locally woken");
+  assert.equal(claudeProf.isFullySleeping, true, "Claude & GPT family on same account must remain sleeping");
+});

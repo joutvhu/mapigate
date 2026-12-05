@@ -255,7 +255,9 @@ export function getGenericQuotaMetrics(
   let anyExhausted = false;
 
   for (const bucket of quotaResult.quotas) {
-    const rem = getBucketRemaining(bucket, false);
+    const bTs = toEpochMs(bucket.resetAt);
+    const hasReset = bTs !== null && bTs <= now;
+    const rem = getBucketRemaining(bucket, hasReset);
     if (!rem.hasRemaining) anyExhausted = true;
     if (rem.remainingPct < minRemainingPct) minRemainingPct = rem.remainingPct;
   }
