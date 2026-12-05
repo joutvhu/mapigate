@@ -381,3 +381,63 @@ test("LoadBalancer integration - Prompt Cache Affinity with cooldown failover", 
   // Clean up
   LoadBalancer.clearCooldowns();
 });
+
+test("PromptCacheAffinity - Responses API instructions and input array stability & cross-format parity", () => {
+  const sys = "You are a concise coding assistant.";
+  const firstUser = "Explain event loop starvation in Node.js.";
+
+  const chatBody = {
+    messages: [
+      { role: "system", content: sys },
+      { role: "user", content: firstUser },
+    ],
+  };
+
+  const responsesTurn1 = {
+    instructions: sys,
+    input: [
+      {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: firstUser }],
+      },
+    ],
+  };
+
+  const responsesTurn2 = {
+    instructions: sys,
+    input: [
+      {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: firstUser }],
+      },
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Event loop starvation happens when..." }],
+      },
+      {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "Show an example." }],
+      },
+    ],
+  };
+
+  const rolelessInput = {
+    instructions: sys,
+    input: [{ type: "input_text", text: firstUser }],
+  };
+
+  const chatHash = extractConversationPrefixHash(chatBody);
+  const respHash1 = extractConversationPrefixHash(responsesTurn1);
+  const respHash2 = extractConversationPrefixHash(responsesTurn2);
+  const rolelessHash = extractConversationPrefixHash(rolelessInput);
+
+  assert.ok(respHash1, "Responses API array input must produce a prefix hash");
+  assert.equal(respHash1, chatHash, "Responses API hash must match equivalent Chat Completions hash");
+  assert.equal(respHash1, respHash2, "Responses API prefix hash must remain stable across turns");
+  assert.equal(rolelessHash, respHash1, "Roleless input_text array must also produce matching prefix hash");
+});
+

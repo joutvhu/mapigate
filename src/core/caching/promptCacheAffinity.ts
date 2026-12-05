@@ -46,19 +46,25 @@ export function extractConversationPrefixHash(body: any): string | null {
   try {
     let systemText = "";
 
-    // 1. Anthropic-style system prompt (string or array of blocks)
-    if (typeof body === "object" && !Array.isArray(body) && body.system) {
-      systemText = normalizeContent(body.system);
+    // 1. Anthropic-style system prompt (string or array of blocks) or Responses API instructions
+    if (typeof body === "object" && !Array.isArray(body)) {
+      if (body.system) {
+        systemText = normalizeContent(body.system);
+      } else if (body.instructions) {
+        systemText = normalizeContent(body.instructions);
+      }
     }
 
-    // 2. Scan messages for system prompt (if not already found) and first user message
+    // 2. Scan messages (or Responses API input array) for system prompt and first user message
     const systemParts: string[] = [];
     let firstUserText = "";
 
     const messages = Array.isArray(body)
       ? body
-      : (body && typeof body === "object" && Array.isArray(body.messages))
+      : body && typeof body === "object" && Array.isArray(body.messages)
       ? body.messages
+      : body && typeof body === "object" && Array.isArray(body.input)
+      ? body.input
       : null;
 
     if (messages) {
@@ -78,9 +84,28 @@ export function extractConversationPrefixHash(body: any): string | null {
       systemText = systemParts.join("\n");
     }
 
-    // Responses API fallback: body.input
-    if (!firstUserText && body && typeof body === "object" && !Array.isArray(body) && typeof body.input === "string") {
-      firstUserText = body.input;
+    // Responses API fallback: string body.input or roleless input_text items
+    if (!firstUserText && body && typeof body === "object" && !Array.isArray(body)) {
+      if (typeof body.input === "string") {
+        firstUserText = body.input;
+      } else if (Array.isArray(body.input)) {
+        for (const item of body.input) {
+          if (typeof item === "string") {
+            firstUserText = item;
+            break;
+          }
+          if (
+            item &&
+            typeof item === "object" &&
+            !item.role &&
+            (item.type === "input_text" || item.type === "text") &&
+            typeof item.text === "string"
+          ) {
+            firstUserText = item.text;
+            break;
+          }
+        }
+      }
     }
 
     // If neither system prompt nor first user message exists, return null

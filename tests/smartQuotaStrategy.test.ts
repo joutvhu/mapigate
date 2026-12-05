@@ -479,3 +479,70 @@ test("SmartQuota - Macro cap only suppresses 5h urgency when weekly/monthly is s
   );
 });
 
+test("SmartQuota - Preserves Kiro Free Trial non-recurring credits and skips sleeping flag on non-recurring balances", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Kiro account with exhausted base Credits (0/50) but active Free Trial (400/500, expires in 3 days)
+  const kiroTrialActive = makeAccount("acc_kiro_trial", "kiro", [
+    { label: "Credits", used: 50, total: 50, remainingPercentage: 0, resetAt: now + 10 * 86400 * 1000, recurring: true },
+    { label: "Credits (Free Trial)", used: 100, total: 500, remainingPercentage: 80, resetAt: now + 3 * 86400 * 1000, recurring: false },
+  ]);
+
+  // Kiro account with expired Free Trial (resetAt in the past) and exhausted base Credits
+  const kiroTrialExpired = makeAccount("acc_kiro_expired", "kiro", [
+    { label: "Credits", used: 50, total: 50, remainingPercentage: 0, resetAt: now + 10 * 86400 * 1000, recurring: true },
+    { label: "Credits (Free Trial)", used: 100, total: 500, remainingPercentage: 80, resetAt: now - 3600 * 1000, recurring: false },
+  ]);
+
+  // DeepSeek pay-as-you-go balance (recurring: false, resetAt: null) -> must NOT look like sleeping rolling clock
+  const deepseekWallet = makeAccount("acc_ds_wallet", "deepseek", [
+    { label: "Balance (USD)", used: 0, total: 10, remainingPercentage: 100, resetAt: null, recurring: false },
+  ]);
+
+  const profActive = SmartQuotaSelector.inspectAccountQuota(kiroTrialActive, "kiro", undefined, now);
+  const profExpired = SmartQuotaSelector.inspectAccountQuota(kiroTrialExpired, "kiro", undefined, now);
+  const profDs = SmartQuotaSelector.inspectAccountQuota(deepseekWallet, "deepseek", undefined, now);
+
+  assert.equal(profActive.isExhausted, false, "Active Free Trial must keep Kiro account available");
+  assert.equal(profActive.isFullySleeping, false, "Non-recurring Free Trial is not a sleeping rolling clock");
+  assert.equal(profExpired.isExhausted, true, "Expired Free Trial + 0 base Credits must mark account exhausted");
+  assert.equal(profDs.isExhausted, false);
+  assert.equal(profDs.isFullySleeping, false, "Wallet balance must not be treated as a sleeping rolling clock");
+});
+
+test("SmartQuota - Shares wake-up cooldown across provider aliases (antigravity / agy)", () => {
+  SmartQuotaSelector.clear();
+  const t0 = 1740000000000;
+
+  const acc1 = makeAccount(
+    "acc_alias_1",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", remainingPercentage: 100, resetAt: null },
+      { label: "Gemini (Weekly)", remainingPercentage: 100, resetAt: null },
+    ],
+    { sortOrder: 0 }
+  );
+  const acc2 = makeAccount(
+    "acc_alias_2",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", remainingPercentage: 100, resetAt: null },
+      { label: "Gemini (Weekly)", remainingPercentage: 100, resetAt: null },
+    ],
+    { sortOrder: 1 }
+  );
+
+  const pick1 = SmartQuotaSelector.pickSmartQuotaAccount("antigravity", [acc1, acc2], "gemini-2.5-pro", undefined, t0);
+  assert.equal(pick1?.id, "acc_alias_1");
+
+  // Second call via alias "ag" or "agy" within wake-up cooldown must share the same provider cooldown
+  const pick2 = SmartQuotaSelector.pickSmartQuotaAccount("ag", [acc1, acc2], "gemini-2.5-pro", undefined, t0 + 5000);
+  assert.equal(pick2?.id, "acc_alias_1", "Registry alias 'ag' must respect wake-up cooldown set by 'antigravity'");
+
+  const pick3 = SmartQuotaSelector.pickSmartQuotaAccount("agy", [acc1, acc2], "gemini-2.5-pro", undefined, t0 + 10000);
+  assert.equal(pick3?.id, "acc_alias_1", "Legacy alias 'agy' must respect wake-up cooldown set by 'antigravity'");
+});
+
+

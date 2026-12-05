@@ -3,6 +3,7 @@ import type { NormalizedQuotaItem } from "../usage/types.js";
 import { QuotaService } from "../usage/quotaService.js";
 import { cooldownManager } from "../resilience/index.js";
 import { pickAffinityAccount } from "../caching/promptCacheAffinity.js";
+import { getRegistryProvider } from "../../shared/constants/providerRegistry.js";
 import {
   getAccountCachedQuotaResult,
   getAntigravityMetrics,
@@ -10,6 +11,12 @@ import {
   getBucketRemaining,
   toEpochMs,
 } from "./earliestResetComparator.js";
+
+function normalizeProviderId(providerId: string): string {
+  const reg = getRegistryProvider(providerId);
+  const resolved = (reg?.id || providerId).toLowerCase();
+  return resolved === "agy" ? "antigravity" : resolved;
+}
 
 export const URGENT_BURN_PRESSURE_THRESHOLD = 1.5;
 export const LOCAL_WOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -37,7 +44,7 @@ function inferCycleHours(
   if (/weekly|7d|7_day/i.test(label)) return 168;
   if (/month/i.test(label)) return 720;
 
-  const pId = providerId.toLowerCase();
+  const pId = normalizeProviderId(providerId);
   if (pId === "github" || pId === "copilot") {
     return 720;
   }
@@ -51,12 +58,48 @@ function inferCycleHours(
   return 24;
 }
 
+function isAuxiliaryGrantBucket(label: string): boolean {
+  return /^(instant reset credits|prepaid balance|wallet balance)$/i.test(label.trim());
+}
+
+function isAdditiveTrialOrBonusBucket(q: NormalizedQuotaItem): boolean {
+  return /\(free trial\)|^bonus pack\b/i.test(q.label);
+}
+
+function isBucketAvailableNow(q: NormalizedQuotaItem, now: number): boolean {
+  const ts = toEpochMs(q.resetAt);
+  if (q.recurring === false && ts !== null && ts <= now) {
+    return false;
+  }
+  const hasReset = q.recurring !== false && ts !== null && ts <= now;
+  return getBucketRemaining(q, hasReset).hasRemaining;
+}
+
 function filterRelevantGenericBuckets(
   quotas: NormalizedQuotaItem[],
-  targetModel?: string
+  targetModel?: string,
+  now: number = Date.now()
 ): NormalizedQuotaItem[] {
-  const constrained = quotas.filter((q) => !q.unlimited && q.recurring !== false);
+  let constrained = quotas.filter((q) => !q.unlimited && !isAuxiliaryGrantBucket(q.label));
   if (constrained.length === 0) return [];
+
+  // If an additive Free Trial or Bonus Pack bucket still has remaining quota,
+  // don't let an exhausted base bucket (e.g. Kiro Credits 0/50) mark the account exhausted.
+  const activeBonusOrTrial = constrained.filter(
+    (q) => isAdditiveTrialOrBonusBucket(q) && isBucketAvailableNow(q, now)
+  );
+  if (activeBonusOrTrial.length > 0) {
+    const nonExhausted = constrained.filter((q) => isBucketAvailableNow(q, now));
+    if (nonExhausted.length > 0) {
+      constrained = nonExhausted;
+    }
+  } else {
+    // If all non-recurring trial/bonus buckets are expired/empty and recurring buckets exist, prefer recurring
+    const recurringOnly = constrained.filter((q) => q.recurring !== false);
+    if (recurringOnly.length > 0) {
+      constrained = recurringOnly;
+    }
+  }
 
   const modelLower = (targetModel || "").toLowerCase();
   const hasPrimaryWeekly = constrained.some((q) => /^weekly\s*\(7d\)$/i.test(q.label));
@@ -85,7 +128,7 @@ function filterRelevantGenericBuckets(
 }
 
 function getWakeUpAccountKey(accountId: string, providerId?: string, targetModel?: string): string {
-  const pId = (providerId || "").toLowerCase();
+  const pId = providerId ? normalizeProviderId(providerId) : "";
   if (pId === "antigravity" || pId === "agy") {
     if (targetModel && /argon/i.test(targetModel)) return `${accountId}:argon`;
     if (targetModel && /claude|gpt/i.test(targetModel)) return `${accountId}:claude_gpt`;
@@ -129,16 +172,18 @@ function evaluateBuckets(
   }
 
   for (const { bucket, cycleHours: explicitCycleHours } of buckets) {
+    const isRecurring = bucket.recurring !== false;
     const ts = toEpochMs(bucket.resetAt);
-    const hasReset = ts !== null && ts <= now;
+    const hasReset = isRecurring && ts !== null && ts <= now;
+    const isExpiredOneTime = !isRecurring && ts !== null && ts <= now;
     const { remainingPct, hasRemaining } = getBucketRemaining(bucket, hasReset);
 
-    if (!hasRemaining) {
+    if (!hasRemaining || isExpiredOneTime) {
       anyBucketExhausted = true;
     }
 
     if (ts === null) {
-      if (remainingPct >= 99.9) {
+      if (isRecurring && remainingPct >= 99.9) {
         sleepingBucketsCount++;
       }
       continue;
@@ -151,6 +196,9 @@ function evaluateBuckets(
     if (ts > now) {
       resetRemainingMs = ts - now;
       cycleHours = inferCycleHours(providerId, bucket.label, resetRemainingMs, explicitCycleHours);
+    } else if (!isRecurring) {
+      resetRemainingMs = 0;
+      cycleHours = inferCycleHours(providerId, bucket.label, Infinity, explicitCycleHours);
     } else {
       try {
         QuotaService.getInstance().fetchQuotaForAccount(accountId, true).catch(() => {});
@@ -198,7 +246,7 @@ export class SmartQuotaSelector {
 
   public static clear(providerId?: string): void {
     if (providerId) {
-      this.lastProviderWakeUpAt.delete(providerId);
+      this.lastProviderWakeUpAt.delete(normalizeProviderId(providerId));
     } else {
       this.localWokenAt.clear();
       this.lastProviderWakeUpAt.clear();
@@ -231,7 +279,7 @@ export class SmartQuotaSelector {
     const key = getWakeUpAccountKey(accountId, providerId, targetModel);
     this.localWokenAt.set(key, now);
     if (recordProviderCooldown) {
-      this.lastProviderWakeUpAt.set(providerId, now);
+      this.lastProviderWakeUpAt.set(normalizeProviderId(providerId), now);
     }
   }
 
@@ -252,7 +300,7 @@ export class SmartQuotaSelector {
       };
     }
 
-    const pId = providerId.toLowerCase();
+    const pId = normalizeProviderId(providerId);
     const isAntigravity = pId === "antigravity" || pId === "agy";
     const locallyWoken = this.isLocallyWoken(account.id, now, providerId, targetModel);
 
@@ -295,7 +343,7 @@ export class SmartQuotaSelector {
       };
     }
 
-    const relevant = filterRelevantGenericBuckets(quotaResult.quotas, targetModel);
+    const relevant = filterRelevantGenericBuckets(quotaResult.quotas, targetModel, now);
     if (relevant.length === 0) {
       return {
         hasQuotaData: false,
@@ -391,7 +439,7 @@ export class SmartQuotaSelector {
     const tier2 = healthy.filter((c) => c.profile.isFullySleeping);
     const tier3 = healthy.filter((c) => !c.profile.isFullySleeping);
 
-    const lastWake = this.lastProviderWakeUpAt.get(providerId) ?? 0;
+    const lastWake = this.lastProviderWakeUpAt.get(normalizeProviderId(providerId)) ?? 0;
     const wakeCooldownReady = now - lastWake >= WAKE_UP_COOLDOWN_MS;
 
     // Tier 2: Wake a sleeping rolling-clock account when cooldown allows (or no active Tier 3 account exists)
