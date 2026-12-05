@@ -1,5 +1,6 @@
 import { convertAnthropicImageToOpenAi } from "./imageUtils.js";
 import { repairPartialToolResponses } from "../helpers/toolResponseRepair.js";
+import { isServerToolHistoryBlock, formatServerToolBlockAsText } from "../helpers/serverToolHistory.js";
 import { stripAnthropicBillingHeader } from "../../../shared/utils/extractText.js";
 
 export interface AnthropicToOpenAiOptions {
@@ -131,6 +132,12 @@ export function translateAnthropicToOpenAi(
                   ? { cache_control: block.cache_control }
                   : {}),
               });
+            }
+          } else if (isServerToolHistoryBlock(block)) {
+            const formatted = formatServerToolBlockAsText(block);
+            if (formatted) {
+              textAccumulator += formatted + "\n";
+              textBlocks.push({ type: "text", text: formatted });
             }
           } else if (block.type === "thinking") {
             if (block.thinking) {

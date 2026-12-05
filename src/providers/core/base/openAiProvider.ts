@@ -1,7 +1,10 @@
 import { BaseProvider } from "./baseProvider.js";
 import type { ProviderRequestContext } from "../types.js";
 import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
-import { normalizeToolsToOpenAi } from "../../../core/adapters/helpers/toolSchemaNormalize.js";
+import {
+  normalizeToolsToOpenAi,
+  translateToolSchemaPatterns,
+} from "../../../core/adapters/helpers/toolSchemaNormalize.js";
 import { shouldPreserveCacheControl } from "../../../core/caching/cacheControlPolicy.js";
 import { resolveTargetEffortFromContext } from "../../../core/thinking/effortResolver.js";
 
@@ -63,6 +66,19 @@ export class OpenAiCompatibleProvider extends BaseProvider {
     }
     if (Array.isArray(converted.tools)) {
       converted.tools = normalizeToolsToOpenAi(converted.tools);
+      if (Array.isArray(converted.tools)) {
+        converted.tools = converted.tools.map((t: any) =>
+          t?.function?.parameters
+            ? {
+                ...t,
+                function: {
+                  ...t.function,
+                  parameters: translateToolSchemaPatterns(t.function.parameters),
+                },
+              }
+            : t
+        );
+      }
       if (!converted.tools || converted.tools.length === 0) {
         delete converted.tools;
         delete converted.tool_choice;

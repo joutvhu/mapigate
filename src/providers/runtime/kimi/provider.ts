@@ -8,14 +8,16 @@ import type {
   ProviderProbeResult,
   ProviderRequestContext,
 } from "../../core/types.js";
+import {
+  isServerToolHistoryBlock,
+  formatServerToolBlockAsText,
+} from "../../../core/adapters/helpers/serverToolHistory.js";
 import { metadata } from "./metadata.js";
 import { getKimiUsage } from "./quota.js";
 
 const UNSUPPORTED_BETA_BLOCK_TYPES = new Set([
   "tool_reference",
   "mcp_toolset",
-  "server_tool_use",
-  "web_search_tool_result",
 ]);
 
 function sanitizeKimiClaudeBody(rawBody: any): any {
@@ -60,6 +62,13 @@ function sanitizeKimiClaudeBody(rawBody: any): any {
               ...(toolDef.description !== undefined ? { description: toolDef.description } : {}),
               input_schema: toolDef.input_schema || { type: "object", properties: {} },
             });
+          }
+          continue;
+        }
+        if (isServerToolHistoryBlock(block)) {
+          const text = formatServerToolBlockAsText(block);
+          if (text) {
+            nextContent.push({ type: "text", text });
           }
           continue;
         }

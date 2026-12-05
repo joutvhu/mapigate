@@ -15,6 +15,7 @@ import {
 import { logger, LogSymbol } from "../../../shared/logger.js";
 import type { ProviderRequestContext, IProvider, StreamExecutionResult } from "../../../providers/core/types.js";
 import { createStreamTrackingState, extractTokensFromChunk, recordStreamToolCall } from "./streamState.js";
+import { OrderedToolCallBuffer } from "./orderedToolCallBuffer.js";
 import { reasoningCache } from "../../../core/caching/reasoningCache.js";
 import { getRegistryProvider } from "../../../providers/core/metadataRegistry.js";
 
@@ -102,6 +103,128 @@ export async function pipeSseStream(
     }
   };
 
+  const orderedToolBuffer =
+    targetFormat !== "claude" ? new OrderedToolCallBuffer(toolSchemas) : null;
+  let hasCommittedClientOutput = false;
+
+  const emitAnthropicMessageStartIfNeeded = () => {
+    if (
+      clientFormat === "anthropic" &&
+      targetFormat === "openai" &&
+      !openAiToAnthropicState.messageStartSent
+    ) {
+      safeWrite(
+        `event: message_start\ndata: ${JSON.stringify({
+          type: "message_start",
+          message: {
+            id: `msg_${requestId}`,
+            type: "message",
+            role: "assistant",
+            model: targetModel,
+            content: [],
+          },
+        })}\n\n`
+      );
+      openAiToAnthropicState.messageStartSent = true;
+    }
+  };
+
+  const emitChunkToClient = (
+    emittedChunk: any,
+    rawLineForPassthrough: string | null,
+    wasChunkModified: boolean
+  ) => {
+    let chunkModified = wasChunkModified;
+    if (ensureStreamToolCallIds(emittedChunk, toolCallTracker)) {
+      chunkModified = true;
+    }
+
+    extractTokensFromChunk(emittedChunk, state);
+
+    recordStreamToolCall(emittedChunk, state, (toolName) => {
+      logger.line(reqTag || "STREAM", "🛠️", `Tool invoked: ${toolName}`);
+    });
+
+    if (clientFormat === "responses" && responsesState) {
+      if (targetFormat === "claude") {
+        const eventPayload = {
+          type: currentEventName || emittedChunk.type,
+          ...emittedChunk,
+        };
+        currentEventName = "";
+        const openAiChunks = AnthropicAdapter.anthropicChunkToOpenAiEvent(
+          eventPayload,
+          requestId,
+          claudeToOpenAiState
+        );
+        for (const ch of openAiChunks) {
+          const trimmed = ch.trim();
+          if (trimmed.startsWith("data:") && !trimmed.includes("[DONE]")) {
+            try {
+              const parsedOpenAiChunk = JSON.parse(trimmed.slice(5).trim());
+              const responsesEvents = openAiChunkToResponsesEvents(parsedOpenAiChunk, responsesState);
+              for (const ev of responsesEvents) {
+                hasCommittedClientOutput = true;
+                safeWrite(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`);
+              }
+            } catch {}
+          }
+        }
+      } else {
+        currentEventName = "";
+        const responsesEvents = openAiChunkToResponsesEvents(emittedChunk, responsesState);
+        for (const ev of responsesEvents) {
+          hasCommittedClientOutput = true;
+          safeWrite(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`);
+        }
+      }
+    } else if (clientFormat === "anthropic" && targetFormat === "openai") {
+      currentEventName = "";
+      const anthropicEvents = AnthropicAdapter.openAiChunkToAnthropicEvent(
+        emittedChunk,
+        requestId,
+        openAiToAnthropicState
+      );
+      if (anthropicEvents.length > 0) {
+        emitAnthropicMessageStartIfNeeded();
+        for (const ev of anthropicEvents) {
+          hasCommittedClientOutput = true;
+          safeWrite(ev);
+        }
+      }
+    } else if (clientFormat === "openai" && targetFormat === "claude") {
+      const eventPayload = {
+        type: currentEventName || emittedChunk.type,
+        ...emittedChunk,
+      };
+      currentEventName = "";
+      const openAiChunks = AnthropicAdapter.anthropicChunkToOpenAiEvent(
+        eventPayload,
+        requestId,
+        claudeToOpenAiState
+      );
+      for (const ch of openAiChunks) {
+        if (ch.includes("[DONE]")) {
+          doneSent = true;
+        }
+        hasCommittedClientOutput = true;
+        safeWrite(ch);
+      }
+    } else {
+      if (currentEventName && clientFormat === "anthropic") {
+        hasCommittedClientOutput = true;
+        safeWrite(`event: ${currentEventName}\n`);
+      }
+      currentEventName = "";
+      hasCommittedClientOutput = true;
+      if (rawLineForPassthrough && !provider.transformResponseChunk && !chunkModified) {
+        safeWrite(rawLineForPassthrough + "\n\n");
+      } else {
+        safeWrite(`data: ${JSON.stringify(emittedChunk)}\n\n`);
+      }
+    }
+  };
+
   try {
     // 1. Read and verify initial chunk before committing HTTP headers to client
     let firstRead: Awaited<ReturnType<typeof reader.read>>;
@@ -119,52 +242,8 @@ export async function pipeSseStream(
       throw new Error("Upstream stream ended immediately without sending any data");
     }
 
-    // Pre-decode initial chunk to detect inline error events / rate limits before sending headers
     if (firstReadValue) {
-      const preview = decoder.decode(firstReadValue, { stream: true });
-      const previewLines = preview.split("\n");
-      for (const pl of previewLines) {
-        const trimmed = pl.trim();
-        if (trimmed.startsWith("data:") && trimmed.includes('"error"')) {
-          try {
-            const parsed = JSON.parse(trimmed.slice(5).trim());
-            if (parsed && parsed.error) {
-              const msg = parsed.error.message || "Upstream stream error in initial chunk";
-              const isRateLimit =
-                parsed.error.code === "rate_limit_exceeded" ||
-                parsed.error.type?.includes("rate_limit") ||
-                msg.toLowerCase().includes("rate limit") ||
-                msg.toLowerCase().includes("quota");
-              const errObj: any = new Error(msg);
-              errObj.status = isRateLimit ? 429 : 502;
-              errObj.isRateLimit = isRateLimit;
-              throw errObj;
-            }
-          } catch (e: any) {
-            if (e.status) {
-              reader.cancel().catch(() => {});
-              throw e;
-            }
-          }
-        }
-      }
-      buffer = preview;
-    }
-
-    if (clientFormat === "anthropic" && targetFormat === "openai") {
-      safeWrite(
-        `event: message_start\ndata: ${JSON.stringify({
-          type: "message_start",
-          message: {
-            id: `msg_${requestId}`,
-            type: "message",
-            role: "assistant",
-            model: targetModel,
-            content: [],
-          },
-        })}\n\n`
-      );
-      openAiToAnthropicState.messageStartSent = true;
+      buffer = decoder.decode(firstReadValue, { stream: true });
     }
 
     let isFirstIteration = true;
@@ -205,6 +284,11 @@ export async function pipeSseStream(
 
         if (dataStr === "[DONE]") {
           currentEventName = "";
+          if (orderedToolBuffer) {
+            for (const flushed of orderedToolBuffer.flushOnEnd()) {
+              emitChunkToClient(flushed, null, true);
+            }
+          }
           if (clientFormat === "openai") {
             doneSent = true;
             safeWrite("data: [DONE]\n\n");
@@ -212,108 +296,60 @@ export async function pipeSseStream(
           continue;
         }
 
+        let jsonChunk: any;
         try {
-          let jsonChunk = JSON.parse(dataStr);
-          let chunkModified = false;
-
-          if (provider.transformResponseChunk) {
-            jsonChunk = provider.transformResponseChunk(jsonChunk, context);
-            chunkModified = true;
-          }
-
-          if (jsonChunk?.choices?.[0]?.delta?.tool_calls) {
-            OpenAiAdapter.repairToolCalls(jsonChunk.choices[0].delta.tool_calls, toolSchemas);
-            chunkModified = true;
-          }
-
-          if (ensureStreamToolCallIds(jsonChunk, toolCallTracker)) {
-            chunkModified = true;
-          }
-
-          extractTokensFromChunk(jsonChunk, state);
-
-          // Detect and record tool calls in stream chunks (with deduplication tracking)
-          recordStreamToolCall(jsonChunk, state, (toolName) => {
-            logger.line(reqTag || "STREAM", "🛠️", `Tool invoked: ${toolName}`);
-          });
-
-          if (clientFormat === "responses" && responsesState) {
-            if (targetFormat === "claude") {
-              const eventPayload = {
-                type: currentEventName || jsonChunk.type,
-                ...jsonChunk,
-              };
-              currentEventName = "";
-              const openAiChunks = AnthropicAdapter.anthropicChunkToOpenAiEvent(
-                eventPayload,
-                requestId,
-                claudeToOpenAiState
-              );
-              for (const ch of openAiChunks) {
-                const trimmed = ch.trim();
-                if (trimmed.startsWith("data:") && !trimmed.includes("[DONE]")) {
-                  try {
-                    const parsedOpenAiChunk = JSON.parse(trimmed.slice(5).trim());
-                    const responsesEvents = openAiChunkToResponsesEvents(parsedOpenAiChunk, responsesState);
-                    for (const ev of responsesEvents) {
-                      safeWrite(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`);
-                    }
-                  } catch {}
-                }
-              }
-            } else {
-              currentEventName = "";
-              const responsesEvents = openAiChunkToResponsesEvents(jsonChunk, responsesState);
-              for (const ev of responsesEvents) {
-                safeWrite(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`);
-              }
-            }
-          } else if (clientFormat === "anthropic" && targetFormat === "openai") {
-            currentEventName = "";
-            const anthropicEvents = AnthropicAdapter.openAiChunkToAnthropicEvent(
-              jsonChunk,
-              requestId,
-              openAiToAnthropicState
-            );
-            for (const ev of anthropicEvents) {
-              safeWrite(ev);
-            }
-          } else if (clientFormat === "openai" && targetFormat === "claude") {
-            const eventPayload = {
-              type: currentEventName || jsonChunk.type,
-              ...jsonChunk,
-            };
-            currentEventName = "";
-            const openAiChunks = AnthropicAdapter.anthropicChunkToOpenAiEvent(
-              eventPayload,
-              requestId,
-              claudeToOpenAiState
-            );
-            for (const ch of openAiChunks) {
-              if (ch.includes("[DONE]")) {
-                doneSent = true;
-              }
-              safeWrite(ch);
-            }
-          } else {
-            if (currentEventName && clientFormat === "anthropic") {
-              safeWrite(`event: ${currentEventName}\n`);
-            }
-            currentEventName = "";
-            if (provider.transformResponseChunk || chunkModified) {
-              safeWrite(`data: ${JSON.stringify(jsonChunk)}\n\n`);
-            } else {
-              safeWrite(rawLine + "\n\n");
-            }
-          }
+          jsonChunk = JSON.parse(dataStr);
         } catch {
           currentEventName = "";
-          safeWrite(rawLine + "\n\n");
+          if (hasCommittedClientOutput || !orderedToolBuffer) {
+            safeWrite(rawLine + "\n\n");
+          }
+          continue;
+        }
+
+        // Pre-header error envelope detection across all chunks before committing HTTP headers
+        if (!clientRes?.headersSent && !hasCommittedClientOutput && jsonChunk && jsonChunk.error) {
+          const msg = jsonChunk.error.message || "Upstream stream error in initial chunk";
+          const isRateLimit =
+            jsonChunk.error.code === "rate_limit_exceeded" ||
+            jsonChunk.error.type?.includes("rate_limit") ||
+            msg.toLowerCase().includes("rate limit") ||
+            msg.toLowerCase().includes("quota");
+          const errObj: any = new Error(msg);
+          errObj.status = isRateLimit ? 429 : 502;
+          errObj.isRateLimit = isRateLimit;
+          reader.cancel().catch(() => {});
+          throw errObj;
+        }
+
+        let chunkModified = false;
+        if (provider.transformResponseChunk) {
+          jsonChunk = provider.transformResponseChunk(jsonChunk, context);
+          chunkModified = true;
+        }
+
+        if (orderedToolBuffer) {
+          const readyChunks = orderedToolBuffer.feed(jsonChunk);
+          for (const readyChunk of readyChunks) {
+            const isOriginal = readyChunk === jsonChunk;
+            emitChunkToClient(
+              readyChunk,
+              isOriginal ? rawLine : null,
+              chunkModified || !isOriginal
+            );
+          }
+        } else {
+          emitChunkToClient(jsonChunk, rawLine, chunkModified);
         }
       }
     }
 
     if (!clientDisconnected && !clientRes?.writableEnded && !clientRes?.destroyed) {
+      if (orderedToolBuffer && orderedToolBuffer.hasPending) {
+        for (const flushed of orderedToolBuffer.flushOnEnd()) {
+          emitChunkToClient(flushed, null, true);
+        }
+      }
       if (clientFormat === "responses" && responsesState) {
         const finalEvents = finalizeResponsesStream(responsesState);
         for (const ev of finalEvents) {
@@ -321,6 +357,7 @@ export async function pipeSseStream(
         }
         safeWrite("data: [DONE]\n\n");
       } else if (clientFormat === "anthropic" && targetFormat === "openai") {
+        emitAnthropicMessageStartIfNeeded();
         const finalEvents = AnthropicAdapter.finalizeStream(openAiToAnthropicState);
         for (const ev of finalEvents) {
           safeWrite(ev);
@@ -333,6 +370,9 @@ export async function pipeSseStream(
         clientRes.end();
       } catch {}
     }
+  } catch (err) {
+    orderedToolBuffer?.discardPending();
+    throw err;
   } finally {
     if (typeof clientRes?.removeListener === "function") {
       clientRes.removeListener("close", onClose);

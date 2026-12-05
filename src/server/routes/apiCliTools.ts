@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { CLI_TOOLS, getMapigateBaseUrl } from "../../shared/constants/cliTools.js";
 import { CliToolRegistry } from "../../cli/tools/index.js";
+import { atomicWriteFileAsync, stripJsonCommentsAndTrailingCommas } from "../../cli/tools/helpers.js";
 import { DEFAULT_PORT } from "../../shared/constants/index.js";
 import { serverLifecycle } from "../lifecycle.js";
 import { checkBinaryInstalled } from "../../providers/core/base/baseProvider.js";
@@ -439,7 +440,7 @@ cliToolsRouter.post("/:tool/apply", async (req, res) => {
         .replace(new RegExp(`127\\.0\\.0\\.1:${DEFAULT_PORT}`, "g"), `127.0.0.1:${runningPort}`)
         .replace(new RegExp(`:${DEFAULT_PORT}`, "g"), `:${runningPort}`)
         .replace(/mapigate-local/g, effectiveApiKey);
-      await fs.writeFile(targetPath, renderedTemplate, { encoding: "utf-8", mode: 0o600 });
+      await atomicWriteFileAsync(targetPath, renderedTemplate);
     } else {
       res.status(400).json({ error: `No config template available for ${toolId}` });
       return;
@@ -483,7 +484,7 @@ cliToolsRouter.post("/:tool/reset", async (req, res) => {
       try {
         const raw = await fs.readFile(targetPath, "utf-8");
         if (targetPath.endsWith(".json")) {
-          const parsed = JSON.parse(raw.replace(/,(\s*[}\]])/g, "$1"));
+          const parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(raw));
           if (parsed && typeof parsed === "object") {
             if (parsed.baseUrl && String(parsed.baseUrl).includes(String(serverLifecycle.getPort()))) {
               delete parsed.baseUrl;
@@ -491,7 +492,7 @@ cliToolsRouter.post("/:tool/reset", async (req, res) => {
             if (parsed.apiKey === "mapigate-local") {
               delete parsed.apiKey;
             }
-            await fs.writeFile(targetPath, JSON.stringify(parsed, null, 2), { encoding: "utf-8", mode: 0o600 });
+            await atomicWriteFileAsync(targetPath, JSON.stringify(parsed, null, 2) + "\n");
           }
         }
       } catch {

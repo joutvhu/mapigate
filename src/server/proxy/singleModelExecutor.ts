@@ -5,6 +5,8 @@ import {
   getProviderCircuitBreaker,
   recordResilienceSuccess,
   recordResilienceFailure,
+  outputCapMemory,
+  proposeRequestCorrection,
 } from "../../core/resilience/index.js";
 import { ProviderRepository } from "../../storage/repositories/providerRepo.js";
 import { UsageRepository } from "../../storage/repositories/usageRepo.js";
@@ -377,6 +379,9 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
       delete upstreamBody.tool_choice;
       delete upstreamBody.stream_options;
     }
+    if (upstreamBody && typeof upstreamBody === "object") {
+      outputCapMemory.clampBody(targetProviderId, targetModel, upstreamBody);
+    }
     context.body = upstreamBody;
 
     const upstreamUrl = provider.buildUrl(context);
@@ -426,6 +431,7 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
     }
 
     let upstreamRes: any;
+    let cachedErrText: string | undefined;
     try {
       if (res?.writableEnded || res?.destroyed) {
         cb.releaseProbe();
@@ -460,6 +466,56 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
           await upstreamRes.body?.cancel().catch(() => {});
           fetchOptions.headers = await provider.buildHeaders(context);
           upstreamRes = await executeUpstreamFetch(upstreamUrl, fetchOptions, effectiveProxy);
+        }
+      }
+
+      if (
+        !upstreamRes.ok &&
+        (upstreamRes.status === 400 || upstreamRes.status === 422) &&
+        upstreamBody &&
+        typeof upstreamBody === "object" &&
+        !abortController.signal.aborted
+      ) {
+        const usedCorrectionSteps = new Set<string>();
+        let pendingLearnedCap: number | undefined;
+        for (
+          let healAttempt = 0;
+          healAttempt < 2 &&
+          !upstreamRes.ok &&
+          (upstreamRes.status === 400 || upstreamRes.status === 422) &&
+          !abortController.signal.aborted;
+          healAttempt++
+        ) {
+          const errPreview =
+            typeof upstreamRes.clone === "function"
+              ? await upstreamRes.clone().text().catch(() => "")
+              : await upstreamRes.text().catch(() => "");
+          cachedErrText = errPreview;
+          const correction = proposeRequestCorrection({
+            providerId: targetProviderId,
+            model: targetModel,
+            status: upstreamRes.status,
+            errorText: errPreview,
+            sentBody: upstreamBody,
+            usedSteps: usedCorrectionSteps,
+          });
+          if (!correction) break;
+          logger.warn(
+            reqTag,
+            `SELF-HEAL (${targetProviderId}/${targetModel}): ${correction.note}, retrying...`
+          );
+          if (correction.learnedCap !== undefined) {
+            pendingLearnedCap = correction.learnedCap;
+          }
+          upstreamBody = correction.body;
+          context.body = upstreamBody;
+          fetchOptions.body = JSON.stringify(upstreamBody);
+          cachedErrText = undefined;
+          await upstreamRes.body?.cancel().catch(() => {});
+          upstreamRes = await executeUpstreamFetch(upstreamUrl, fetchOptions, effectiveProxy);
+        }
+        if (upstreamRes.ok && pendingLearnedCap !== undefined) {
+          outputCapMemory.recordCap(targetProviderId, targetModel, pendingLearnedCap);
         }
       }
     } catch (fetchErr: any) {
@@ -555,7 +611,7 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
     }
 
     if (!upstreamRes.ok) {
-      const errText = await upstreamRes.text();
+      const errText = cachedErrText ?? (await upstreamRes.text());
       const cleanErrText = sanitizeErrorMessage(errText);
       try {
         const obsMode = SettingsRepository.getObservabilityMode();

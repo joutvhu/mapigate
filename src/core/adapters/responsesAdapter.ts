@@ -139,6 +139,29 @@ export function convertResponsesApiFormat(body: any): any {
   const inputItems = normalizeResponsesInput(body.input);
   if (!inputItems) return body;
 
+  const discoveredSearchTools: any[] = [];
+  const clientSearchExecutions = new Map<string, string>();
+  const unfinishedClientSearchCalls = new Set<string>();
+  for (const item of inputItems) {
+    if (!item || typeof item !== "object") continue;
+    if (
+      (item.type === "tool_search_call" || item.type === "tool_search_output") &&
+      typeof item.call_id === "string" &&
+      item.call_id &&
+      (item.execution === "client" || item.execution === "server")
+    ) {
+      clientSearchExecutions.set(item.call_id, item.execution);
+    }
+    if (
+      item.type === "tool_search_call" &&
+      typeof item.call_id === "string" &&
+      item.call_id &&
+      (item.status === "in_progress" || item.status === "incomplete" || item.status === "failed")
+    ) {
+      unfinishedClientSearchCalls.add(item.call_id);
+    }
+  }
+
   for (const item of inputItems) {
     const itemType = item.type || (item.role ? "message" : null);
 
@@ -169,6 +192,73 @@ export function convertResponsesApiFormat(body: any): any {
         : item.content;
 
       result.messages.push({ role: item.role, content });
+    } else if (itemType === "tool_search_call") {
+      const exec =
+        item.execution ??
+        (typeof item.call_id === "string" ? clientSearchExecutions.get(item.call_id) : undefined);
+      if (
+        exec === "client" &&
+        (!item.call_id || !unfinishedClientSearchCalls.has(item.call_id))
+      ) {
+        if (pendingToolResults.length > 0) {
+          for (const tr of pendingToolResults) {
+            result.messages.push(tr);
+          }
+          pendingToolResults = [];
+        }
+        flushToolImages();
+        if (!currentAssistantMsg) {
+          currentAssistantMsg = {
+            role: "assistant",
+            content: null,
+            tool_calls: [],
+          };
+        }
+        currentAssistantMsg.tool_calls.push({
+          id: item.call_id || `search_${Date.now()}`,
+          type: "function",
+          function: {
+            name: "tool_search",
+            arguments:
+              typeof item.arguments === "string"
+                ? item.arguments
+                : JSON.stringify(item.arguments ?? {}),
+          },
+        });
+      }
+    } else if (itemType === "tool_search_output") {
+      const exec =
+        item.execution ??
+        (typeof item.call_id === "string" ? clientSearchExecutions.get(item.call_id) : undefined);
+      if (
+        exec === "client" &&
+        (!item.call_id || !unfinishedClientSearchCalls.has(item.call_id))
+      ) {
+        if (currentAssistantMsg) {
+          result.messages.push(currentAssistantMsg);
+          currentAssistantMsg = null;
+        }
+        if (Array.isArray(item.tools)) {
+          for (const t of item.tools) {
+            if (!t || typeof t !== "object") continue;
+            if (t.type === "namespace" && Array.isArray(t.tools)) {
+              for (const child of t.tools) {
+                if (child && typeof child === "object") discoveredSearchTools.push(child);
+              }
+            } else {
+              discoveredSearchTools.push(t);
+            }
+          }
+        }
+        result.messages.push({
+          role: "tool",
+          tool_call_id: item.call_id,
+          content: JSON.stringify({
+            status: item.status || "completed",
+            tools: Array.isArray(item.tools) ? item.tools : [],
+          }),
+        });
+      }
     } else if (itemType === "function_call") {
       if (pendingToolResults.length > 0) {
         for (const tr of pendingToolResults) {
@@ -233,12 +323,44 @@ export function convertResponsesApiFormat(body: any): any {
   flushToolImages();
   result.messages = repairPartialToolResponses(result.messages);
 
-  if (result.tools) {
-    result.tools = normalizeToolsToOpenAi(result.tools);
+  const mergedToolsInput: any[] = [];
+  if (discoveredSearchTools.length > 0) {
+    mergedToolsInput.push(...discoveredSearchTools);
+  }
+  if (Array.isArray(result.tools)) {
+    for (const t of result.tools) {
+      if (!t || typeof t !== "object") continue;
+      if (t.type === "namespace" && Array.isArray(t.tools)) {
+        for (const child of t.tools) {
+          if (child && typeof child === "object") mergedToolsInput.push(child);
+        }
+      } else if (t.type === "tool_search") {
+        if (t.execution === "client") {
+          mergedToolsInput.push({
+            type: "function",
+            name: "tool_search",
+            description: t.description || "Search for available tools",
+            parameters: t.parameters || {
+              type: "object",
+              properties: { query: { type: "string" } },
+              required: ["query"],
+            },
+          });
+        }
+      } else {
+        mergedToolsInput.push(t);
+      }
+    }
+  }
+  if (mergedToolsInput.length > 0) {
+    result.tools = normalizeToolsToOpenAi(mergedToolsInput);
     if (!result.tools) {
       delete result.tools;
       delete result.tool_choice;
     }
+  } else if (result.tools) {
+    delete result.tools;
+    delete result.tool_choice;
   }
   if (result.tool_choice) {
     result.tool_choice = normalizeToolChoiceToOpenAi(result.tool_choice);

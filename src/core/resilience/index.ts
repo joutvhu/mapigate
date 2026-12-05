@@ -9,6 +9,15 @@
 import { ProviderCircuitBreaker, isInfrastructureError } from "./circuitBreaker.js";
 import { ConnectionCooldownManager, isTerminalError, calculateDecorrelatedJitter } from "./cooldownManager.js";
 import { ModelLockoutManager, isModelScopedError } from "./modelLockout.js";
+import {
+  OutputCapMemory,
+  outputCapMemory,
+  parseOutputTokenCap,
+  stripStreamUsageOnRejection,
+  stripRejectedReasoningControl,
+  repairRejectedHistoryRecord,
+  proposeRequestCorrection,
+} from "./requestCorrector.js";
 import { parseRateLimitHeaders } from "../../shared/utils/rateLimitParser.js";
 import { AccountModelRepository } from "../../storage/repositories/accountModelRepo.js";
 import type {
@@ -33,6 +42,13 @@ export {
   calculateDecorrelatedJitter,
   ModelLockoutManager,
   isModelScopedError,
+  OutputCapMemory,
+  outputCapMemory,
+  parseOutputTokenCap,
+  stripStreamUsageOnRejection,
+  stripRejectedReasoningControl,
+  repairRejectedHistoryRecord,
+  proposeRequestCorrection,
 };
 
 /**
@@ -45,6 +61,20 @@ export function isRateLimitOrQuotaError(status: number, errorText?: string): boo
 
   const lower = (errorText || "").toLowerCase();
   if (!lower) return false;
+
+  // Guard against parameter-validation 400/422 errors mentioning generic words
+  // like "capacity" or "rate limit" in field descriptions.
+  if (status === 400 || status === 422) {
+    const explicitQuotaOrBilling =
+      lower.includes("insufficient_quota") ||
+      lower.includes("insufficient balance") ||
+      lower.includes("insufficient funds") ||
+      lower.includes("out of credits") ||
+      lower.includes("usage limit") ||
+      lower.includes("credit limit") ||
+      (lower.includes("quota") && !lower.includes("max_tokens") && !lower.includes("max_completion_tokens"));
+    return explicitQuotaOrBilling;
+  }
 
   return (
     lower.includes("quota") ||
