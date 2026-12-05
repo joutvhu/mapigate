@@ -37,6 +37,7 @@ export async function streamKiroCreateResponse(
   let headersCommitted = false;
   let terminalFinishReason: string | undefined;
   let toolIdxCounter = 0;
+  let activeToolIdx = 0;
   let clientDisconnected = false;
   const pendingRawChunks: string[] = [];
   const itemIdToToolIdx = new Map<string, number>();
@@ -181,6 +182,7 @@ export async function streamKiroCreateResponse(
       hasOutputContent = true;
       commitHeaders();
       const idx = toolIdxCounter++;
+      activeToolIdx = idx;
       const itemKey = ev.item.id || ev.item.call_id;
       if (itemKey) itemIdToToolIdx.set(itemKey, idx);
       const inlineArgs = typeof ev.item.arguments === "string" ? ev.item.arguments : "";
@@ -214,7 +216,7 @@ export async function streamKiroCreateResponse(
       hasOutputContent = true;
       commitHeaders();
       if (ev.item_id) itemsWithArgsDelta.add(ev.item_id);
-      const idx = (ev.item_id && itemIdToToolIdx.get(ev.item_id)) ?? 0;
+      const idx = (ev.item_id && itemIdToToolIdx.get(ev.item_id)) ?? activeToolIdx;
       if (clientFormat !== "responses") {
         writeOpenAiOrAnthropicChunk({
           id: responseId,
@@ -239,7 +241,7 @@ export async function streamKiroCreateResponse(
         commitHeaders();
         if (itemKey) itemsWithArgsDelta.add(itemKey);
         if (clientFormat !== "responses") {
-          const idx = (itemKey && itemIdToToolIdx.get(itemKey)) ?? 0;
+          const idx = (itemKey && itemIdToToolIdx.get(itemKey)) ?? activeToolIdx;
           writeOpenAiOrAnthropicChunk({
             id: responseId,
             object: "chat.completion.chunk",

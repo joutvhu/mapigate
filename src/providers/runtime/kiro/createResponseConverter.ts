@@ -107,9 +107,53 @@ export interface KiroCreateResponseMappedError {
   type?: string;
 }
 
+const KIRO_STREAM_ERROR_TYPES = new Set([
+  "invalid_request",
+  "not_found",
+  "too_many_requests",
+  "insufficient_quota",
+  "server_error",
+  "model_error",
+]);
+
+const KIRO_FORBIDDEN_CODES = new Set([
+  "FEATURE_NOT_SUPPORTED",
+  "TEMPORARILY_SUSPENDED",
+  "UNAUTHORIZED_CUSTOMIZATION_RESOURCE_ACCESS",
+  "UNAUTHORIZED_WORKSPACE_CONTEXT_FEATURE_ACCESS",
+]);
+
+const KIRO_BAD_REQUEST_CODES = new Set([
+  "CONTENT_LENGTH_EXCEEDS_THRESHOLD",
+  "DISALLOWED_FILE_TYPE",
+  "DOCUMENT_COUNT_EXCEEDED",
+  "DOCUMENT_DUPLICATE_NAME",
+  "DOCUMENT_MAXIMUM_PAGES_EXCEEDED",
+  "DOCUMENT_MODEL_NOT_SUPPORTED",
+  "DOCUMENT_PASSWORD_PROTECTED",
+  "DOCUMENT_SIZE_EXCEEDED",
+  "IMAGE_COUNT_EXCEEDED",
+  "IMAGE_DIMENSION_EXCEEDED",
+  "IMAGE_FORMAT_UNSUPPORTED",
+  "IMAGE_MIME_MISMATCH",
+  "IMAGE_SIZE_EXCEEDED",
+  "INVALID_CONVERSATION_ID",
+  "INVALID_DOCUMENT_NAME",
+  "INVALID_KMS_GRANT",
+  "PROMPT_TOO_LONG",
+  "REQUEST_BODY_INVALID",
+  "REQUEST_BODY_INVALID_JSON",
+  "THINKING_SIGNATURE_INVALID",
+  "TOOL_CONFIG_MISSING",
+  "TOOL_DUPLICATE",
+  "TOOL_SCHEMA_INVALID",
+  "TOOL_USE_RESULT_MISMATCH",
+  "UNSUPPORTED_LANGUAGE",
+]);
+
 /**
  * Maps Kiro /v1/responses in-band SSE error payloads (from `error` or `response.failed`)
- * to HTTP status codes matching Kiro IDE's CreateResponse error classifier.
+ * to HTTP status codes matching Kiro IDE's CreateResponse error classifier (`Vfc` / `ehi`).
  */
 export function mapKiroCreateResponseError(
   err: any,
@@ -118,8 +162,9 @@ export function mapKiroCreateResponseError(
   const errObj = err && typeof err === "object" ? err : {};
   const rawType = typeof errObj.type === "string" ? errObj.type : undefined;
   const rawCode = typeof errObj.code === "string" ? errObj.code : undefined;
-  const typeLower = (rawType || "").toLowerCase();
   const codeRaw = rawCode || "";
+  const codeLower = codeRaw.toLowerCase();
+  const typeLower = (rawType || "").toLowerCase() || (KIRO_STREAM_ERROR_TYPES.has(codeLower) ? codeLower : "");
   const codeUpper = codeRaw.replace(/^kiro:/i, "").toUpperCase();
 
   let status = fallbackStatus;
@@ -133,7 +178,8 @@ export function mapKiroCreateResponseError(
     codeUpper === "USER_REQUEST_RATE_EXCEEDED" ||
     codeUpper === "CREDIT_CONSUMPTION_RATE_EXCEEDED" ||
     codeUpper === "SERVICE_REQUEST_RATE_EXCEEDED" ||
-    codeUpper === "DAILY_REQUEST_COUNT"
+    codeUpper === "DAILY_REQUEST_COUNT" ||
+    codeUpper === "INSUFFICIENT_MODEL_CAPACITY"
   ) {
     status = 429;
   } else if (
@@ -149,25 +195,19 @@ export function mapKiroCreateResponseError(
     codeRaw === "access_denied" ||
     codeRaw === "kiro:model_requires_user_opt_in" ||
     codeUpper === "MODEL_REQUIRES_USER_OPT_IN" ||
-    codeUpper === "FEATURE_NOT_SUPPORTED"
+    KIRO_FORBIDDEN_CODES.has(codeUpper)
   ) {
     status = 403;
   } else if (
     typeLower === "invalid_request" ||
     codeRaw === "invalid_function_parameters" ||
     codeRaw === "invalid_json" ||
-    codeUpper === "PROMPT_TOO_LONG" ||
-    codeUpper === "TOOL_SCHEMA_INVALID" ||
-    codeUpper === "TOOL_USE_RESULT_MISMATCH" ||
-    codeUpper === "REQUEST_BODY_INVALID" ||
-    codeUpper === "REQUEST_BODY_INVALID_JSON" ||
-    codeUpper === "INVALID_CONVERSATION_ID" ||
-    /^(invalid|unsupported|missing)_/.test(codeRaw)
+    KIRO_BAD_REQUEST_CODES.has(codeUpper) ||
+    /^(invalid|unsupported|missing)_/.test(codeLower)
   ) {
     status = 400;
   } else if (
     codeRaw === "server_is_overloaded" ||
-    codeUpper === "INSUFFICIENT_MODEL_CAPACITY" ||
     codeUpper === "MODEL_TEMPORARILY_UNAVAILABLE"
   ) {
     status = 503;

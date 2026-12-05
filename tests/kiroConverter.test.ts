@@ -844,4 +844,76 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
       effort: "high",
     });
   });
+
+  it("maps Kiro 1.6.42 CreateResponse error codes and falls back to activeToolIdx when delta lacks item_id", async () => {
+    const { mapKiroCreateResponseError } = await import("../src/providers/runtime/kiro/createResponseConverter.js");
+    const { executeKiroCreateResponse } = await import("../src/providers/runtime/kiro/createResponse.js");
+
+    assert.equal(mapKiroCreateResponseError({ code: "too_many_requests", message: "slow down" }).status, 429);
+    assert.equal(mapKiroCreateResponseError({ code: "insufficient_quota", message: "quota" }).status, 402);
+    assert.equal(mapKiroCreateResponseError({ code: "invalid_request", message: "bad" }).status, 400);
+    assert.equal(mapKiroCreateResponseError({ code: "TEMPORARILY_SUSPENDED", message: "suspended" }).status, 403);
+    assert.equal(
+      mapKiroCreateResponseError({ code: "UNAUTHORIZED_WORKSPACE_CONTEXT_FEATURE_ACCESS", message: "denied" }).status,
+      403
+    );
+    assert.equal(mapKiroCreateResponseError({ code: "THINKING_SIGNATURE_INVALID", message: "sig" }).status, 400);
+    assert.equal(mapKiroCreateResponseError({ code: "IMAGE_SIZE_EXCEEDED", message: "img" }).status, 400);
+    assert.equal(mapKiroCreateResponseError({ code: "INSUFFICIENT_MODEL_CAPACITY", message: "cap" }).status, 429);
+    assert.equal(mapKiroCreateResponseError({ code: "MODEL_TEMPORARILY_UNAVAILABLE", message: "down" }).status, 503);
+
+    const multiToolSse = [
+      'data: {"type":"response.output_item.added","item":{"id":"fc_a","call_id":"call_a","type":"function_call","name":"tool_a","arguments":""}}\n\n',
+      'data: {"type":"response.function_call_arguments.delta","delta":"{\\"x\\":1}"}\n\n',
+      'data: {"type":"response.output_item.added","item":{"id":"fc_b","call_id":"call_b","type":"function_call","name":"tool_b","arguments":""}}\n\n',
+      'data: {"type":"response.function_call_arguments.delta","delta":"{\\"y\\":2}"}\n\n',
+      'data: {"type":"response.completed","response":{"id":"r_multi","status":"completed","usage":{"input_tokens":5,"output_tokens":4}}}\n\n',
+    ].join("");
+
+    const chunks: string[] = [];
+    const mockRes: any = {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      setHeader() { this.headersSent = true; },
+      flushHeaders() {},
+      write(chunk: string) { chunks.push(chunk); return true; },
+      end() { this.writableEnded = true; },
+    };
+
+    const res = await executeKiroCreateResponse({
+      context: {
+        req: { headers: {}, body: {} } as any,
+        res: mockRes,
+        clientFormat: "openai",
+        targetModel: "claude-opus-5.5",
+        targetFormat: "openai",
+        body: { stream: true, messages: [{ role: "user", content: "run tools" }] },
+        requestId: "req_multi_tool_active_idx",
+        startTime: Date.now(),
+      },
+      upstreamModel: "claude-opus-5.5",
+      region: "us-east-1",
+      headers: { Authorization: "Bearer test-token" },
+      effectiveProxy: "",
+      isStreaming: true,
+      retryDelayMs: 0,
+      fetchFn: async () =>
+        new Response(multiToolSse, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    });
+
+    assert.equal(res.ok, true);
+    const parsed = chunks
+      .flatMap((c) => c.split("\n"))
+      .filter((l) => l.startsWith("data: ") && l !== "data: [DONE]")
+      .map((l) => JSON.parse(l.slice(6)));
+    const argDeltas = parsed
+      .map((p) => p.choices?.[0]?.delta?.tool_calls?.[0])
+      .filter((tc) => tc && tc.function?.arguments);
+
+    assert.deepEqual(argDeltas, [
+      { index: 0, function: { arguments: '{"x":1}' } },
+      { index: 1, function: { arguments: '{"y":2}' } },
+    ]);
+  });
 });
