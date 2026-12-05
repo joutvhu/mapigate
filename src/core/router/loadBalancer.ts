@@ -9,8 +9,9 @@ import {
   registerRateLimitHook,
 } from "../resilience/index.js";
 import { pickAffinityAccount } from "../caching/promptCacheAffinity.js";
-import { compareAccountsEarliestReset } from "./earliestResetComparator.js";
+import { compareAccountsEarliestReset, getEffectiveResetAtMs } from "./earliestResetComparator.js";
 import { SequentialSelector } from "./sequentialSelector.js";
+import { SmartQuotaSelector } from "./smartQuotaSelector.js";
 import { AccountModelRepository } from "../../storage/repositories/accountModelRepo.js";
 
 export { isRateLimitOrQuotaError };
@@ -26,14 +27,17 @@ export interface PickAccountOptions {
   targetModel?: string;
   targetTag?: string;
   sessionId?: string;
+  now?: number;
 }
 
 const SESSION_STICKINESS_TTL_MS = 60 * 60 * 1000; // 1 hour
+export const CACHE_WINDOW_STICKINESS_TTL_MS = 5 * 60 * 1000; // 5 minutes (prompt cache TTL)
 const MAX_SESSION_ENTRIES = 5000;
 
 interface SessionStickinessEntry {
   accountId: string;
   lastUsedAt: number;
+  resetAtSnapshot?: number | null;
 }
 
 export class LoadBalancer {
@@ -94,6 +98,7 @@ export class LoadBalancer {
     let targetModel: string | undefined;
     let prefixHash: string | undefined;
     let sessionId: string | undefined;
+    let optionsNow: number | undefined;
 
     if (excludeOrOptions) {
       if (excludeOrOptions instanceof Set || Array.isArray(excludeOrOptions)) {
@@ -110,8 +115,10 @@ export class LoadBalancer {
         targetModel = excludeOrOptions.targetModel;
         prefixHash = excludeOrOptions.prefixHash;
         sessionId = excludeOrOptions.sessionId;
+        optionsNow = excludeOrOptions.now;
       }
     }
+    const now = optionsNow ?? Date.now();
 
     // Strict tag filtering: if targetTag is specified, ONLY accounts matching the tag are eligible.
     // If no accounts match the specified tag, do NOT fall back to untagged or other accounts.
@@ -173,14 +180,48 @@ export class LoadBalancer {
       }
     }
 
-    // Session Stickiness: 100% Affinity for active sessions with healthy accounts
-    // Dynamic strategies like 'earliest-reset' re-evaluate dynamically as account reset windows shift
-    if (sessionId && strategy !== "earliest-reset") {
-      const stickyAccId = this.getStickyAccountId(providerId, sessionId);
+    // Session / Prompt-Cache Stickiness:
+    // - Standard strategies (round-robin, sequential, fill-first) hold sessionId affinity for 1h.
+    // - Quota-dynamic strategies (earliest-reset, smart-quota) preserve prompt cache within a 5-min TTL
+    //   for active sessions/prefixes, and re-evaluate when idle > 5m, exhausted, or (earliest-reset) rolled over.
+    const isQuotaDynamicStrategy = strategy === "earliest-reset" || strategy === "smart-quota";
+    const cacheAffinityKey = isQuotaDynamicStrategy
+      ? sessionId || (prefixHash ? `prefix:${prefixHash}` : undefined)
+      : undefined;
+
+    if (isQuotaDynamicStrategy && cacheAffinityKey) {
+      const entry = this.getStickyEntry(providerId, cacheAffinityKey, CACHE_WINDOW_STICKINESS_TTL_MS, now);
+      if (entry) {
+        const found = pool.find((a) => a.id === entry.accountId);
+        if (found) {
+          const exhausted = SequentialSelector.isAccountExhausted(found, providerId, targetModel);
+          let rolledOver = false;
+          if (!exhausted && strategy === "earliest-reset" && entry.resetAtSnapshot != null) {
+            const currentResetAt = getEffectiveResetAtMs(found, providerId, targetModel, now);
+            if (currentResetAt != null && currentResetAt - entry.resetAtSnapshot > 60_000) {
+              rolledOver = true;
+            }
+          }
+          if (!exhausted && !rolledOver) {
+            this.setStickyAccount(providerId, cacheAffinityKey, found.id, entry.resetAtSnapshot, now);
+            if (strategy === "smart-quota") {
+              const prof = SmartQuotaSelector.inspectAccountQuota(found, providerId, targetModel, now);
+              if (prof.isFullySleeping) {
+                SmartQuotaSelector.markLocallyWoken(found.id, providerId, now, false);
+              }
+            }
+            ProviderRepository.recordAccountUsed(found.id);
+            return found;
+          }
+        }
+        this.clearSessionStickiness(cacheAffinityKey, providerId);
+      }
+    } else if (sessionId && !isQuotaDynamicStrategy) {
+      const stickyAccId = this.getStickyAccountId(providerId, sessionId, now);
       if (stickyAccId) {
         const found = pool.find((a) => a.id === stickyAccId);
         if (found) {
-          this.setStickyAccount(providerId, sessionId, found.id);
+          this.setStickyAccount(providerId, sessionId, found.id, undefined, now);
           ProviderRepository.recordAccountUsed(found.id);
           return found;
         }
@@ -203,9 +244,18 @@ export class LoadBalancer {
     } else if (strategy === "earliest-reset") {
       // Prioritize account whose weekly reset (or quota/cooldown) expires soonest
       const sorted = [...pool].sort((a, b) =>
-        compareAccountsEarliestReset(a, b, providerId, targetModel)
+        compareAccountsEarliestReset(a, b, providerId, targetModel, now)
       );
       chosen = sorted[0];
+    } else if (strategy === "smart-quota") {
+      // Balance prompt cache, waste-risk burn pressure, and anti-burst sleeping-clock wake-up
+      chosen = SmartQuotaSelector.pickSmartQuotaAccount(
+        providerId,
+        pool,
+        targetModel,
+        prefixHash,
+        now
+      );
     } else if (prefixHash && pool.length > 1) {
       // Prompt Cache Affinity: only invoke when strategy is round-robin (or default)
       chosen = pickAffinityAccount(pool, prefixHash);
@@ -230,8 +280,14 @@ export class LoadBalancer {
     }
 
     if (chosen) {
-      if (sessionId && strategy !== "earliest-reset") {
-        this.setStickyAccount(providerId, sessionId, chosen.id);
+      if (isQuotaDynamicStrategy && cacheAffinityKey) {
+        const snapshot =
+          strategy === "earliest-reset"
+            ? getEffectiveResetAtMs(chosen, providerId, targetModel, now)
+            : undefined;
+        this.setStickyAccount(providerId, cacheAffinityKey, chosen.id, snapshot, now);
+      } else if (sessionId && !isQuotaDynamicStrategy) {
+        this.setStickyAccount(providerId, sessionId, chosen.id, undefined, now);
       }
       ProviderRepository.recordAccountUsed(chosen.id);
     }
@@ -243,16 +299,29 @@ export class LoadBalancer {
     return `${providerId}:${sessionId}`;
   }
 
-  public static getStickyAccountId(providerId: string, sessionId: string): string | undefined {
+  private static getStickyEntry(
+    providerId: string,
+    sessionId: string,
+    ttlMs: number = SESSION_STICKINESS_TTL_MS,
+    now: number = Date.now()
+  ): SessionStickinessEntry | undefined {
     if (!sessionId) return undefined;
     const key = this.getSessionKey(providerId, sessionId);
     const entry = this.sessionAccountMap.get(key);
     if (!entry) return undefined;
-    if (Date.now() - entry.lastUsedAt > SESSION_STICKINESS_TTL_MS) {
+    if (now - entry.lastUsedAt > ttlMs) {
       this.sessionAccountMap.delete(key);
       return undefined;
     }
-    return entry.accountId;
+    return entry;
+  }
+
+  public static getStickyAccountId(
+    providerId: string,
+    sessionId: string,
+    now: number = Date.now()
+  ): string | undefined {
+    return this.getStickyEntry(providerId, sessionId, SESSION_STICKINESS_TTL_MS, now)?.accountId;
   }
 
   public static sweepExpiredSessions(now: number = Date.now()): number {
@@ -270,9 +339,14 @@ export class LoadBalancer {
     return this.sessionAccountMap.size;
   }
 
-  public static setStickyAccount(providerId: string, sessionId: string, accountId: string): void {
+  public static setStickyAccount(
+    providerId: string,
+    sessionId: string,
+    accountId: string,
+    resetAtSnapshot?: number | null,
+    now: number = Date.now()
+  ): void {
     if (!sessionId || !accountId) return;
-    const now = Date.now();
 
     // Capacity bounding: if map reaches max size, sweep expired sessions first
     if (this.sessionAccountMap.size >= MAX_SESSION_ENTRIES) {
@@ -289,7 +363,7 @@ export class LoadBalancer {
     }
 
     const key = this.getSessionKey(providerId, sessionId);
-    this.sessionAccountMap.set(key, { accountId, lastUsedAt: now });
+    this.sessionAccountMap.set(key, { accountId, lastUsedAt: now, resetAtSnapshot });
   }
 
   public static clearSessionStickiness(sessionId?: string, providerId?: string): void {
@@ -361,6 +435,7 @@ export class LoadBalancer {
   public static reset(): void {
     cooldownManager.reset();
     SequentialSelector.clear();
+    SmartQuotaSelector.clear();
     this.stickyCounts.clear();
     this.sessionAccountMap.clear();
   }

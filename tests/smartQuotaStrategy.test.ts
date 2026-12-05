@@ -1,0 +1,341 @@
+process.env.NODE_ENV = "test";
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  SmartQuotaSelector,
+  URGENT_BURN_PRESSURE_THRESHOLD,
+  WAKE_UP_COOLDOWN_MS,
+} from "../src/core/router/smartQuotaSelector.js";
+import { LoadBalancer } from "../src/core/router/loadBalancer.js";
+import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
+import type { ProviderAccount } from "../src/shared/types/index.js";
+
+function makeAccount(
+  id: string,
+  providerId: string,
+  quotas: any[],
+  opts?: { sortOrder?: number; rateLimitHits?: number }
+): ProviderAccount & { rawApiKey: string } {
+  return {
+    id,
+    providerId,
+    name: id,
+    apiKeyEncrypted: "",
+    rawApiKey: `key_${id}`,
+    isActive: true,
+    rateLimitHits: opts?.rateLimitHits ?? 0,
+    sortOrder: opts?.sortOrder ?? 0,
+    cachedQuotas: quotas.length > 0 ? JSON.stringify({ accountId: id, providerId, quotas }) : undefined,
+  };
+}
+
+test("SmartQuota - Tier 1 prioritizes high waste-risk burn pressure over merely soonest reset", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Account A: 5% left with 3h left (out of 5h) -> burnPressure = 0.05 * (5/3) = 0.083 (low waste risk)
+  const accA = makeAccount(
+    "acc_low_waste",
+    "claude",
+    [
+      { label: "Session (5h)", remainingPercentage: 5, resetAt: now + 3 * 3600 * 1000 },
+      { label: "Weekly (7d)", remainingPercentage: 5, resetAt: now + 3 * 86400 * 1000 },
+    ],
+    { sortOrder: 0 }
+  );
+
+  // Account B: 80% left with 2h left (out of 5h) -> burnPressure = 0.80 * (5/2) = 2.0 (HIGH waste risk!)
+  const accB = makeAccount(
+    "acc_high_waste",
+    "claude",
+    [
+      { label: "Session (5h)", remainingPercentage: 80, resetAt: now + 2 * 3600 * 1000 },
+      { label: "Weekly (7d)", remainingPercentage: 70, resetAt: now + 4 * 86400 * 1000 },
+    ],
+    { sortOrder: 1 }
+  );
+
+  const profA = SmartQuotaSelector.inspectAccountQuota(accA, "claude", undefined, now);
+  const profB = SmartQuotaSelector.inspectAccountQuota(accB, "claude", undefined, now);
+
+  assert.ok(profA.burnPressure < URGENT_BURN_PRESSURE_THRESHOLD);
+  assert.ok(profB.burnPressure >= URGENT_BURN_PRESSURE_THRESHOLD);
+
+  const picked = SmartQuotaSelector.pickSmartQuotaAccount("claude", [accA, accB], undefined, undefined, now);
+  assert.equal(picked?.id, "acc_high_waste", "Must prioritize account with high burn pressure (waste risk)");
+});
+
+test("SmartQuota - Tier 2 wakes sleeping 100% rolling-clock account when active accounts are non-urgent", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Account A: active, comfortable pace (60% left with 5d remaining -> burnPressure = 0.6 * 168 / 120 = 0.84)
+  const accActive = makeAccount(
+    "acc_active",
+    "claude",
+    [
+      { label: "Session (5h)", remainingPercentage: 80, resetAt: now + 4 * 3600 * 1000 },
+      { label: "Weekly (7d)", remainingPercentage: 60, resetAt: now + 5 * 86400 * 1000 },
+    ],
+    { sortOrder: 0 }
+  );
+
+  // Account B: 100% sleeping (resetAt: null, clock has not started)
+  const accSleeping = makeAccount(
+    "acc_sleeping",
+    "claude",
+    [
+      { label: "Session (5h)", remainingPercentage: 100, resetAt: null },
+      { label: "Weekly (7d)", remainingPercentage: 100, resetAt: null },
+    ],
+    { sortOrder: 1 }
+  );
+
+  const profSleep = SmartQuotaSelector.inspectAccountQuota(accSleeping, "claude", undefined, now);
+  assert.equal(profSleep.isFullySleeping, true);
+
+  const picked = SmartQuotaSelector.pickSmartQuotaAccount(
+    "claude",
+    [accActive, accSleeping],
+    undefined,
+    undefined,
+    now
+  );
+  assert.equal(
+    picked?.id,
+    "acc_sleeping",
+    "Must wake sleeping 100% account so its rolling clock starts ticking"
+  );
+});
+
+test("SmartQuota - Anti-burst wake-up cooldown prevents firing multiple 100% accounts simultaneously", () => {
+  SmartQuotaSelector.clear();
+  const t0 = 1740000000000;
+  const providerId = "claude";
+
+  const acc1 = makeAccount(
+    "acc_sleep_1",
+    providerId,
+    [
+      { label: "Session (5h)", remainingPercentage: 100, resetAt: null },
+      { label: "Weekly (7d)", remainingPercentage: 100, resetAt: null },
+    ],
+    { sortOrder: 0 }
+  );
+  const acc2 = makeAccount(
+    "acc_sleep_2",
+    providerId,
+    [
+      { label: "Session (5h)", remainingPercentage: 100, resetAt: null },
+      { label: "Weekly (7d)", remainingPercentage: 100, resetAt: null },
+    ],
+    { sortOrder: 1 }
+  );
+  const acc3 = makeAccount(
+    "acc_sleep_3",
+    providerId,
+    [
+      { label: "Session (5h)", remainingPercentage: 100, resetAt: null },
+      { label: "Weekly (7d)", remainingPercentage: 100, resetAt: null },
+    ],
+    { sortOrder: 2 }
+  );
+
+  const pool = [acc1, acc2, acc3];
+
+  // t0: First session wakes acc1
+  const pick1 = SmartQuotaSelector.pickSmartQuotaAccount(providerId, pool, undefined, undefined, t0);
+  assert.equal(pick1?.id, "acc_sleep_1");
+
+  // t0 + 5s (parallel subagent burst within 2-minute cooldown):
+  // acc1 is locally woken (Tier 3), acc2 & acc3 stay sleeping behind wake-up cooldown -> reuses acc1!
+  const pick2 = SmartQuotaSelector.pickSmartQuotaAccount(providerId, pool, undefined, undefined, t0 + 5000);
+  assert.equal(
+    pick2?.id,
+    "acc_sleep_1",
+    "Within wake-up cooldown, parallel session must reuse locally woken account instead of bursting acc2"
+  );
+
+  // After WAKE_UP_COOLDOWN_MS elapses: next new session wakes acc2!
+  const pick3 = SmartQuotaSelector.pickSmartQuotaAccount(
+    providerId,
+    pool,
+    undefined,
+    undefined,
+    t0 + WAKE_UP_COOLDOWN_MS + 1000
+  );
+  assert.equal(pick3?.id, "acc_sleep_2", "After wake-up cooldown expires, next session wakes acc2");
+});
+
+test("SmartQuota - Fixed-calendar reset (GitHub Copilot) is not treated as sleeping and ignores unlimited buckets", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Copilot Acc 1: 100% Premium Interactions, resets in 25 days (fixed calendar reset, NOT sleeping!)
+  const copilot1 = makeAccount(
+    "acc_gh_1",
+    "github",
+    [
+      { label: "Chat Messages", remainingPercentage: 100, resetAt: now + 25 * 86400 * 1000, unlimited: true },
+      { label: "Code Completions", remainingPercentage: 100, resetAt: now + 25 * 86400 * 1000, unlimited: true },
+      { label: "Premium Interactions", remainingPercentage: 100, resetAt: now + 25 * 86400 * 1000, unlimited: false },
+    ],
+    { sortOrder: 0 }
+  );
+
+  // Copilot Acc 2: 60% Premium Interactions, resets in 3 days -> burnPressure = 0.6 * (720 / 72) = 6.0 (Tier 1!)
+  const copilot2 = makeAccount(
+    "acc_gh_2",
+    "github",
+    [
+      { label: "Chat Messages", remainingPercentage: 100, resetAt: now + 3 * 86400 * 1000, unlimited: true },
+      { label: "Premium Interactions", remainingPercentage: 60, resetAt: now + 3 * 86400 * 1000, unlimited: false },
+    ],
+    { sortOrder: 1 }
+  );
+
+  const prof1 = SmartQuotaSelector.inspectAccountQuota(copilot1, "github", undefined, now);
+  const prof2 = SmartQuotaSelector.inspectAccountQuota(copilot2, "github", undefined, now);
+
+  assert.equal(prof1.isFullySleeping, false, "Fixed resetAt != null must not be marked sleeping");
+  assert.ok(prof2.burnPressure >= URGENT_BURN_PRESSURE_THRESHOLD);
+
+  const picked = SmartQuotaSelector.pickSmartQuotaAccount("github", [copilot1, copilot2], undefined, undefined, now);
+  assert.equal(picked?.id, "acc_gh_2");
+});
+
+test("SmartQuota - Antigravity drains leftover 5h when Weekly is 0% and excludes exhausted 5h", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Exhausted 5h (even with 80% weekly)
+  const accExh = makeAccount(
+    "acc_ag_exh",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 1000, total: 1000, remainingPercentage: 0, resetAt: now + 1800 * 1000 },
+      { label: "Gemini (Weekly)", used: 600, total: 3000, remainingPercentage: 80, resetAt: now + 3 * 86400 * 1000 },
+    ],
+    { sortOrder: 0 }
+  );
+
+  // Leftover 5h (40% remaining, resets in 45m) with Weekly 0% -> urgent to drain before 5h expires!
+  const accLeftover = makeAccount(
+    "acc_ag_leftover",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 600, total: 1000, remainingPercentage: 40, resetAt: now + 45 * 60 * 1000 },
+      { label: "Gemini (Weekly)", used: 3000, total: 3000, remainingPercentage: 0, resetAt: now + 4 * 86400 * 1000 },
+    ],
+    { sortOrder: 1 }
+  );
+
+  // Normal active account
+  const accNormal = makeAccount(
+    "acc_ag_normal",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 100, total: 1000, remainingPercentage: 90, resetAt: now + 4.5 * 3600 * 1000 },
+      { label: "Gemini (Weekly)", used: 500, total: 3000, remainingPercentage: 83, resetAt: now + 6 * 86400 * 1000 },
+    ],
+    { sortOrder: 2 }
+  );
+
+  const picked = SmartQuotaSelector.pickSmartQuotaAccount(
+    "antigravity",
+    [accExh, accLeftover, accNormal],
+    "gemini-2.5-pro",
+    undefined,
+    now
+  );
+  assert.equal(picked?.id, "acc_ag_leftover", "Must skip exhausted 5h and drain expiring 5h leftover");
+});
+
+test("LoadBalancer - Smart Quota preserves prompt cache for 5-min TTL and re-evaluates on expiry or 429", () => {
+  LoadBalancer.reset();
+
+  const providerId = `claude_smart_${Date.now()}`;
+  const t0 = Date.now();
+
+  ProviderRepository.saveProvider({
+    id: providerId,
+    name: "Claude Smart Quota Test",
+    baseUrl: "https://api.anthropic.com",
+    format: "anthropic",
+    isActive: true,
+    priority: 1,
+    models: ["claude-sonnet-4-5"],
+    strategy: "smart-quota",
+    createdAt: t0,
+    updatedAt: t0,
+  });
+
+  const acc1 = `acc_sq_1_${Date.now()}`;
+  const acc2 = `acc_sq_2_${Date.now()}`;
+
+  ProviderRepository.addAccount({ id: acc1, providerId, name: "SQ 1", rawApiKey: "tok-1" });
+  ProviderRepository.addAccount({ id: acc2, providerId, name: "SQ 2", rawApiKey: "tok-2" });
+
+  // Initially acc1 is urgent (70% left, 1h left in 5h window) -> acc1 picked
+  ProviderRepository.updateCachedQuota(
+    acc1,
+    JSON.stringify({
+      accountId: acc1,
+      providerId,
+      quotas: [{ label: "Session (5h)", remainingPercentage: 70, resetAt: t0 + 3600 * 1000 }],
+    }),
+    t0
+  );
+  ProviderRepository.updateCachedQuota(
+    acc2,
+    JSON.stringify({
+      accountId: acc2,
+      providerId,
+      quotas: [{ label: "Session (5h)", remainingPercentage: 50, resetAt: t0 + 4 * 3600 * 1000 }],
+    }),
+    t0
+  );
+
+  const sessionId = "sq_session_1";
+  const pick1 = LoadBalancer.pickAccount(providerId, { sessionId, now: t0 });
+  assert.equal(pick1?.id, acc1);
+
+  // Now acc2 becomes super urgent (90% left, 30m left) while session 1 is active
+  ProviderRepository.updateCachedQuota(
+    acc2,
+    JSON.stringify({
+      accountId: acc2,
+      providerId,
+      quotas: [{ label: "Session (5h)", remainingPercentage: 90, resetAt: t0 + 30 * 60 * 1000 }],
+    }),
+    t0
+  );
+
+  // Same session within 5-minute prompt cache window -> MUST keep acc1!
+  const pick2 = LoadBalancer.pickAccount(providerId, { sessionId, now: t0 + 2 * 60 * 1000 });
+  assert.equal(pick2?.id, acc1, "Active session within 5-min cache TTL must stay on acc1");
+
+  // Brand new session (different sessionId) immediately picks acc2 (Tier 1 highest burn pressure)!
+  const pickNewSession = LoadBalancer.pickAccount(providerId, {
+    sessionId: "sq_session_2",
+    now: t0 + 2 * 60 * 1000,
+  });
+  assert.equal(pickNewSession?.id, acc2, "New session picks urgent acc2 without disrupting session 1");
+
+  // Session 1 goes idle for > 5 minutes -> cache expired -> switches to acc2 cleanly
+  const pickAfterIdle = LoadBalancer.pickAccount(providerId, {
+    sessionId,
+    now: t0 + 8 * 60 * 1000,
+  });
+  assert.equal(pickAfterIdle?.id, acc2, "After 5-min idle, session 1 re-evaluates to acc2");
+
+  // If acc2 hits rate limit (429), failover moves session 1 back to acc1
+  LoadBalancer.markRateLimited(acc2, 60_000, providerId);
+  const pickFailover = LoadBalancer.pickAccount(providerId, {
+    sessionId,
+    excludeAccountIds: new Set([acc2]),
+    now: t0 + 8 * 60 * 1000 + 1000,
+  });
+  assert.equal(pickFailover?.id, acc1, "On 429 failover, session switches to healthy acc1");
+});

@@ -19,7 +19,7 @@ export interface GenericQuotaMetrics {
   remainingPercentage: number;
 }
 
-function getBucketRemaining(
+export function getBucketRemaining(
   bucket: NormalizedQuotaItem | undefined,
   hasReset: boolean = false
 ): { remainingPct: number; hasRemaining: boolean } {
@@ -45,13 +45,58 @@ function getBucketRemaining(
 /**
  * Safely parse timestamp to numeric milliseconds.
  */
-function toEpochMs(val: unknown): number | null {
+export function toEpochMs(val: unknown): number | null {
   if (typeof val === "number" && !Number.isNaN(val)) return val;
   if (typeof val === "string") {
     const parsed = Date.parse(val);
     return Number.isNaN(parsed) ? null : parsed;
   }
   return null;
+}
+
+/**
+ * Resolve model-family weekly and 5h session buckets for Antigravity quotas.
+ */
+export function getAntigravityTargetBuckets(
+  quotas: NormalizedQuotaItem[],
+  targetModel?: string
+): { weeklyBucket?: NormalizedQuotaItem; sessionBucket?: NormalizedQuotaItem } {
+  const isClaudeGptModel = Boolean(targetModel && /claude|gpt/i.test(targetModel));
+  const isArgonModel = Boolean(targetModel && /argon/i.test(targetModel));
+  const isGeminiModel = Boolean(targetModel && /gemini/i.test(targetModel) && !isArgonModel);
+
+  let weeklyBucket: NormalizedQuotaItem | undefined;
+  let sessionBucket: NormalizedQuotaItem | undefined;
+
+  if (isArgonModel) {
+    weeklyBucket = quotas.find((q) => /argon/i.test(q.label) && /weekly/i.test(q.label));
+    if (!weeklyBucket) {
+      weeklyBucket = quotas.find((q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /weekly/i.test(q.label));
+      sessionBucket = quotas.find((q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /5h|session|daily/i.test(q.label));
+    }
+  } else if (isClaudeGptModel) {
+    weeklyBucket = quotas.find((q) => /claude|gpt/i.test(q.label) && /weekly/i.test(q.label));
+    sessionBucket = quotas.find((q) => /claude|gpt/i.test(q.label) && /5h|session|daily/i.test(q.label));
+  } else if (isGeminiModel) {
+    weeklyBucket = quotas.find((q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /weekly/i.test(q.label));
+    sessionBucket = quotas.find((q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /5h|session|daily/i.test(q.label));
+  } else {
+    const weeklyBuckets = quotas.filter((q) => /weekly/i.test(q.label));
+    const availableWeeklies = weeklyBuckets.filter((q) => getBucketRemaining(q).hasRemaining);
+    const candidateWeeklies = availableWeeklies.length > 0 ? availableWeeklies : weeklyBuckets;
+
+    weeklyBucket = candidateWeeklies.reduce<NormalizedQuotaItem | undefined>((earliest, cur) => {
+      if (!earliest) return cur;
+      const tCur = toEpochMs(cur.resetAt) ?? Infinity;
+      const tEarliest = toEpochMs(earliest.resetAt) ?? Infinity;
+      return tCur < tEarliest ? cur : earliest;
+    }, undefined);
+
+    const sessionBuckets = quotas.filter((q) => /5h|session|daily/i.test(q.label));
+    sessionBucket = sessionBuckets.find((q) => getBucketRemaining(q).hasRemaining) ?? sessionBuckets[0];
+  }
+
+  return { weeklyBucket, sessionBucket };
 }
 
 /**
@@ -95,45 +140,7 @@ export function getAntigravityMetrics(
     };
   }
 
-  const quotas = quotaResult.quotas;
-  const isClaudeGptModel = Boolean(targetModel && /claude|gpt/i.test(targetModel));
-  const isArgonModel = Boolean(targetModel && /argon/i.test(targetModel));
-  const isGeminiModel = Boolean(targetModel && /gemini/i.test(targetModel) && !isArgonModel);
-
-  // Determine target buckets based on model family
-  let weeklyBucket: NormalizedQuotaItem | undefined;
-  let sessionBucket: NormalizedQuotaItem | undefined;
-
-  if (isArgonModel) {
-    weeklyBucket = quotas.find((q) => /argon/i.test(q.label) && /weekly/i.test(q.label));
-    // Argon only has weekly limit upstream, so sessionBucket remains undefined.
-    // Fallback to standard Gemini weekly/session if account has no dedicated Argon quota
-    if (!weeklyBucket) {
-      weeklyBucket = quotas.find((q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /weekly/i.test(q.label));
-      sessionBucket = quotas.find((q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /5h|session|daily/i.test(q.label));
-    }
-  } else if (isClaudeGptModel) {
-    weeklyBucket = quotas.find((q) => /claude|gpt/i.test(q.label) && /weekly/i.test(q.label));
-    sessionBucket = quotas.find((q) => /claude|gpt/i.test(q.label) && /5h|session|daily/i.test(q.label));
-  } else if (isGeminiModel) {
-    weeklyBucket = quotas.find((q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /weekly/i.test(q.label));
-    sessionBucket = quotas.find((q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /5h|session|daily/i.test(q.label));
-  } else {
-    // If model is unspecified or ambiguous: find earliest resetting weekly bucket with remaining > 0
-    const weeklyBuckets = quotas.filter((q) => /weekly/i.test(q.label));
-    const availableWeeklies = weeklyBuckets.filter((q) => getBucketRemaining(q).hasRemaining);
-    const candidateWeeklies = availableWeeklies.length > 0 ? availableWeeklies : weeklyBuckets;
-
-    weeklyBucket = candidateWeeklies.reduce<NormalizedQuotaItem | undefined>((earliest, cur) => {
-      if (!earliest) return cur;
-      const tCur = toEpochMs(cur.resetAt) ?? Infinity;
-      const tEarliest = toEpochMs(earliest.resetAt) ?? Infinity;
-      return tCur < tEarliest ? cur : earliest;
-    }, undefined);
-
-    const sessionBuckets = quotas.filter((q) => /5h|session|daily/i.test(q.label));
-    sessionBucket = sessionBuckets.find((q) => getBucketRemaining(q).hasRemaining) ?? sessionBuckets[0];
-  }
+  const { weeklyBucket, sessionBucket } = getAntigravityTargetBuckets(quotaResult.quotas, targetModel);
 
   const WEEKLY_CYCLE_MS = 7 * 86400 * 1000;
   const SESSION_CYCLE_MS = 5 * 3600 * 1000;
@@ -374,9 +381,39 @@ export function compareAccountsEarliestReset(
     }
   }
 
-  // 3. Fallback tie-breakers: least rateLimitHits, then least recently used
+  // 3. Fallback tie-breakers: least rateLimitHits, then deterministic sortOrder / id
+  // (Avoids lastUsedAt tie-breaker which causes turn-by-turn rotation when accounts are tied at 100%)
   if (a.rateLimitHits !== b.rateLimitHits) {
     return a.rateLimitHits - b.rateLimitHits;
   }
-  return (a.lastUsedAt || 0) - (b.lastUsedAt || 0);
+  const sortDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+  if (sortDiff !== 0) {
+    return sortDiff;
+  }
+  return a.id.localeCompare(b.id);
+}
+
+/**
+ * Compute the active reset epoch timestamp (ms) for an account, used to detect
+ * cycle rollovers while maintaining short-TTL prompt cache stickiness.
+ */
+export function getEffectiveResetAtMs(
+  account: ProviderAccount,
+  providerId: string,
+  targetModel?: string,
+  now: number = Date.now()
+): number | null {
+  const pId = providerId.toLowerCase();
+  if (pId === "antigravity" || pId === "agy") {
+    const m = getAntigravityMetrics(account, targetModel, now);
+    if (m.hasQuotaData && Number.isFinite(m.effectiveResetRemainingMs)) {
+      return now + m.effectiveResetRemainingMs;
+    }
+    return null;
+  }
+  const g = getGenericQuotaMetrics(account, now);
+  if (g && Number.isFinite(g.resetRemainingMs)) {
+    return now + g.resetRemainingMs;
+  }
+  return null;
 }

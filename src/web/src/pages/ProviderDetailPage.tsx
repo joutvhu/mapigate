@@ -755,13 +755,15 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
                   saveProviderStrategy(strategy, sticky, prevStrategy, prevSticky);
                 }}
                 options={[
-                  { value: "", label: "Default (Global)" },
-                  { value: "fill-first", label: "Fill First" },
-                  { value: "sequential", label: "Sequential (Drain)" },
-                  { value: "round-robin", label: "Round Robin" },
-                  { value: "earliest-reset", label: "Earliest Reset" },
+                  { value: "", label: "Default (Global)", hint: "Round Robin" },
+                  { value: "fill-first", label: "Fill First", hint: "Priority order" },
+                  { value: "sequential", label: "Sequential (Drain)", hint: "Drain & rotate" },
+                  { value: "round-robin", label: "Round Robin", hint: "Rotate accounts" },
+                  { value: "earliest-reset", label: "Earliest Reset", hint: "Soonest reset" },
+                  { value: "smart-quota", label: "Smart Quota", hint: "Cache + urgency" },
                 ]}
                 className="w-40"
+                menuClassName="min-w-[260px]"
               />
 
               {providerStrategy === "round-robin" && (

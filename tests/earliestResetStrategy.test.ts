@@ -629,3 +629,76 @@ test("Generic Providers (Claude / GitHub Copilot / Codex) - Earliest Reset works
     "Claude Account 1 must be picked because its Weekly (7d) resets earlier (6h < 5d)"
   );
 });
+
+test("LoadBalancer - Earliest Reset preserves prompt cache within 5-minute TTL for same session/prefix and avoids 100% ping-pong", () => {
+  LoadBalancer.reset();
+
+  const providerId = `claude_er_cache_${Date.now()}`;
+  const t0 = Date.now();
+
+  ProviderRepository.saveProvider({
+    id: providerId,
+    name: "Claude Earliest Reset Cache Test",
+    baseUrl: "https://api.anthropic.com",
+    format: "anthropic",
+    isActive: true,
+    priority: 1,
+    models: ["claude-sonnet-4-5"],
+    strategy: "earliest-reset",
+    createdAt: t0,
+    updatedAt: t0,
+  });
+
+  const acc1 = `acc_er_fresh_1_${Date.now()}`;
+  const acc2 = `acc_er_fresh_2_${Date.now()}`;
+
+  // Both accounts start at 100% with no resetAt (rolling clock not started)
+  ProviderRepository.addAccount({ id: acc1, providerId, name: "Fresh 1", rawApiKey: "tok-1" });
+  ProviderRepository.addAccount({ id: acc2, providerId, name: "Fresh 2", rawApiKey: "tok-2" });
+
+  const freshQuota = (accountId: string) =>
+    JSON.stringify({
+      accountId,
+      providerId,
+      quotas: [
+        { label: "Session (5h)", remainingPercentage: 100, resetAt: null },
+        { label: "Weekly (7d)", remainingPercentage: 100, resetAt: null },
+      ],
+    });
+  ProviderRepository.updateCachedQuota(acc1, freshQuota(acc1), t0);
+  ProviderRepository.updateCachedQuota(acc2, freshQuota(acc2), t0);
+
+  // Even without sessionId/prefixHash, sortOrder tie-breaker stays deterministic (no turn-by-turn ping-pong)
+  const noSession1 = LoadBalancer.pickAccount(providerId, { now: t0 });
+  const noSession2 = LoadBalancer.pickAccount(providerId, { now: t0 + 1000 });
+  assert.equal(noSession1?.id, acc1);
+  assert.equal(noSession2?.id, acc1, "Tied 100% accounts must not ping-pong turn-by-turn");
+
+  // With prefixHash (and no sessionId), stickiness holds within 5m even if acc2 later gets an earlier resetAt
+  const prefixHash = "prefix_hash_abc123";
+  const pickTurn1 = LoadBalancer.pickAccount(providerId, { prefixHash, now: t0 });
+  assert.equal(pickTurn1?.id, acc1);
+
+  // Now acc2 gets an earlier reset window while acc1 is mid-conversation
+  ProviderRepository.updateCachedQuota(
+    acc2,
+    JSON.stringify({
+      accountId: acc2,
+      providerId,
+      quotas: [{ label: "Weekly (7d)", remainingPercentage: 50, resetAt: t0 + 2 * 3600 * 1000 }],
+    }),
+    t0
+  );
+
+  // Within 5m cache TTL (e.g. +2 minutes): MUST stay on acc1 to preserve prompt cache
+  const pickTurn2 = LoadBalancer.pickAccount(providerId, { prefixHash, now: t0 + 2 * 60 * 1000 });
+  assert.equal(pickTurn2?.id, acc1, "Must preserve prompt cache within 5-minute TTL");
+
+  // After >5m idle (e.g. +8 minutes from last turn, >5m since t0+2m): cache expired -> switches to acc2
+  const pickAfterIdle = LoadBalancer.pickAccount(providerId, {
+    prefixHash,
+    now: t0 + 8 * 60 * 1000,
+  });
+  assert.equal(pickAfterIdle?.id, acc2, "After 5-minute cache TTL expires, must re-evaluate to acc2");
+});
+
