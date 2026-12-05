@@ -15,6 +15,7 @@ import { OrderedToolCallBuffer, MAX_TOOL_BUFFER_BYTES } from "./orderedToolCallB
 import {
   emitAnthropicMessageStartIfNeeded,
   emitStreamChunkToClient,
+  ensureStreamToolCallIds,
   flushPendingPreCommitChunks,
   type StreamEmitterState,
 } from "./streamChunkEmitter.js";
@@ -218,6 +219,9 @@ export async function pipeSseStream(
         }
 
         if (orderedToolBuffer) {
+          if (ensureStreamToolCallIds(jsonChunk, emitter.toolCallTracker)) {
+            chunkModified = true;
+          }
           const readyChunks = orderedToolBuffer.feed(jsonChunk);
           for (const readyChunk of readyChunks) {
             const isOriginal = readyChunk === jsonChunk;

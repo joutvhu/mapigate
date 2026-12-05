@@ -10,17 +10,17 @@
  * 4. Strip `stream_options.include_usage` when rejected by older backends.
  */
 
-import crypto from "node:crypto";
 import {
   extractStructuredErrorEntries,
   outputCapMemory,
   parseOutputTokenCap,
 } from "./outputCapMemory.js";
+import {
+  repairRejectedHistoryRecord,
+  safeCloneBody,
+} from "./historyRecordRepair.js";
 
-function shortHashId(rawId: string): string {
-  const hash = crypto.createHash("sha256").update(rawId).digest("hex").slice(0, 24);
-  return `rs_${hash}`;
-}
+export { repairRejectedHistoryRecord };
 
 export function stripStreamUsageOnRejection(
   status: number,
@@ -44,7 +44,8 @@ export function stripStreamUsageOnRejection(
     lower.includes("forbidden");
   if (!mentionsField || !hasRejectionCue) return null;
 
-  const next = structuredClone(body);
+  const next = safeCloneBody(body);
+  if (!next) return null;
   delete next.stream_options.include_usage;
   if (Object.keys(next.stream_options).length === 0) {
     delete next.stream_options;
@@ -61,7 +62,7 @@ const REASONING_PATHS: Array<{ path: string[]; paramNames: string[]; fieldRegex:
   {
     path: ["reasoning"],
     paramNames: ["reasoning"],
-    fieldRegex: /(?<![\w.])['"`]?reasoning['"`]?(?![\w.])(?!\s+(?:block|item|content))/i,
+    fieldRegex: /(?<![\w.])['"`]?reasoning(?:\.effort)?['"`]?(?![\w.])(?!\s+(?:block|item|content))/i,
   },
   {
     path: ["output_config", "effort"],
@@ -71,12 +72,12 @@ const REASONING_PATHS: Array<{ path: string[]; paramNames: string[]; fieldRegex:
   {
     path: ["thinking"],
     paramNames: ["thinking", "thinking.budget_tokens", "budget_tokens"],
-    fieldRegex: /(?<![\w.])['"`]?(?:thinking(?:\.budget_tokens)?|budget_tokens)['"`]?(?![\w.])/i,
+    fieldRegex: /(?<![\w.])['"`]?(?:thinking(?:\.(?:budget_tokens|type))?|budget_tokens)['"`]?(?![\w.])/i,
   },
   {
     path: ["chat_template_kwargs", "enable_thinking"],
-    paramNames: ["chat_template_kwargs", "enable_thinking"],
-    fieldRegex: /(?<![\w.])['"`]?(?:enable_thinking|chat_template_kwargs)['"`]?(?![\w.])/i,
+    paramNames: ["chat_template_kwargs", "chat_template_kwargs.enable_thinking", "enable_thinking"],
+    fieldRegex: /(?<![\w.])['"`]?(?:chat_template_kwargs(?:\.enable_thinking)?|enable_thinking)['"`]?(?![\w.])/i,
   },
 ];
 
@@ -112,7 +113,8 @@ export function stripRejectedReasoningControl(
   });
 
   if (matchedPaths.length === 0) return null;
-  const next = structuredClone(sentBody);
+  const next = safeCloneBody(sentBody);
+  if (!next) return null;
   for (const { path } of matchedPaths) {
     if (path.length === 1) {
       delete next[path[0]];
@@ -124,126 +126,6 @@ export function stripRejectedReasoningControl(
     }
   }
   return next;
-}
-
-export function repairRejectedHistoryRecord(
-  status: number,
-  errorText: string,
-  body: Record<string, any>
-): Record<string, any> | null {
-  if ((status !== 400 && status !== 422) || !body || typeof body !== "object") {
-    return null;
-  }
-  const lower = errorText.toLowerCase();
-  const invalidSignature =
-    lower.includes("invalid_signature") ||
-    lower.includes("invalid_encrypted_content") ||
-    /invalid signature in thinking block|referenced reasoning item .+ (?:not found|expired)/i.test(
-      errorText
-    );
-  const invalidId = /invalid.+(?:input|messages).+\.id.+(?:letters|characters|id)/i.test(errorText);
-
-  if (!invalidSignature && !invalidId) return null;
-
-  const next = structuredClone(body);
-  let changed = false;
-  const renamedToolIds = new Map<string, string>();
-
-  const sanitizeArray = (arr: any[]) => {
-    for (let i = 0; i < arr.length; i++) {
-      const item = arr[i];
-      if (!item || typeof item !== "object") continue;
-
-      if (invalidId) {
-        if (typeof item.id === "string" && !/^[A-Za-z0-9_-]+$/.test(item.id)) {
-          item.id = shortHashId(item.id);
-          changed = true;
-        }
-        if (Array.isArray(item.tool_calls)) {
-          for (const tc of item.tool_calls) {
-            if (tc && typeof tc.id === "string" && !/^[A-Za-z0-9_-]+$/.test(tc.id)) {
-              const replacement = shortHashId(tc.id);
-              renamedToolIds.set(tc.id, replacement);
-              tc.id = replacement;
-              changed = true;
-            }
-          }
-        }
-        if (typeof item.tool_call_id === "string" && renamedToolIds.has(item.tool_call_id)) {
-          item.tool_call_id = renamedToolIds.get(item.tool_call_id);
-          changed = true;
-        }
-        if (typeof item.call_id === "string" && !/^[A-Za-z0-9_-]+$/.test(item.call_id)) {
-          const replacement = renamedToolIds.get(item.call_id) || shortHashId(item.call_id);
-          renamedToolIds.set(item.call_id, replacement);
-          item.call_id = replacement;
-          changed = true;
-        }
-        if (Array.isArray(item.content)) {
-          for (const block of item.content) {
-            if (!block || typeof block !== "object") continue;
-            if (
-              block.type === "tool_use" &&
-              typeof block.id === "string" &&
-              !/^[A-Za-z0-9_-]+$/.test(block.id)
-            ) {
-              const replacement = shortHashId(block.id);
-              renamedToolIds.set(block.id, replacement);
-              block.id = replacement;
-              changed = true;
-            } else if (
-              block.type === "tool_result" &&
-              typeof block.tool_use_id === "string" &&
-              renamedToolIds.has(block.tool_use_id)
-            ) {
-              block.tool_use_id = renamedToolIds.get(block.tool_use_id);
-              changed = true;
-            }
-          }
-        }
-      }
-
-      if (invalidSignature) {
-        for (const sigKey of ["signature", "thinking_signature", "encrypted_content"] as const) {
-          if (sigKey in item) {
-            delete item[sigKey];
-            changed = true;
-          }
-        }
-        if (Array.isArray(item.content)) {
-          const filtered: any[] = [];
-          for (const block of item.content) {
-            if (!block || typeof block !== "object") {
-              filtered.push(block);
-              continue;
-            }
-            if (block.type === "redacted_thinking") {
-              changed = true;
-              continue;
-            }
-            if (block.type === "thinking") {
-              if ("signature" in block) {
-                delete block.signature;
-                changed = true;
-              }
-              if (typeof block.thinking === "string" && block.thinking.trim()) {
-                filtered.push({ type: "text", text: block.thinking });
-              }
-              changed = true;
-              continue;
-            }
-            filtered.push(block);
-          }
-          item.content = filtered;
-        }
-      }
-    }
-  };
-
-  if (Array.isArray(next.messages)) sanitizeArray(next.messages);
-  if (Array.isArray(next.input)) sanitizeArray(next.input);
-
-  return changed ? next : null;
 }
 
 export interface RequestCorrectionResult {
@@ -290,8 +172,8 @@ export function proposeRequestCorrection(opts: {
 
   const parsedCap = parseOutputTokenCap(status, errorText);
   if (parsedCap !== null) {
-    const cloned = structuredClone(sentBody);
-    if (outputCapMemory.clampBody(providerId, model, cloned, parsedCap)) {
+    const cloned = safeCloneBody(sentBody);
+    if (cloned && outputCapMemory.clampBody(providerId, model, cloned, parsedCap)) {
       return {
         body: cloned,
         step: "output_cap",

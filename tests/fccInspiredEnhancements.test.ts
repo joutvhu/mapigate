@@ -15,6 +15,8 @@ import {
 } from "../src/core/adapters/helpers/toolSchemaNormalize.js";
 import { NvidiaProvider } from "../src/providers/catalog/nvidia/provider.js";
 import { KimiProvider } from "../src/providers/runtime/kimi/provider.js";
+import { MimoProvider } from "../src/providers/runtime/mimo/provider.js";
+import { toolSchemaMap, extractToolNames } from "../src/core/adapters/helpers/toolArgsRepair.js";
 import { translateAnthropicToOpenAi } from "../src/core/adapters/anthropic/requestAnthropicToOpenAi.js";
 import { convertResponsesApiFormat } from "../src/core/adapters/responsesAdapter.js";
 import { OrderedToolCallBuffer } from "../src/server/proxy/streaming/orderedToolCallBuffer.js";
@@ -838,4 +840,435 @@ test("RequestCorrector - repairRejectedHistoryRecord cascades Anthropic tool_use
   const newId = fixed!.body.messages[0].content[0].id;
   assert.match(newId, /^rs_[a-f0-9]{24}$/);
   assert.equal(fixed!.body.messages[1].content[0].tool_use_id, newId);
+});
+
+test("pipeSseStream + OrderedToolCallBuffer - unindexed parallel/sequential tool calls never collide on 0:0", async () => {
+  const chunks: string[] = [];
+  const mockRes: any = {
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    setHeader() {
+      this.headersSent = true;
+    },
+    flushHeaders() {
+      this.headersSent = true;
+    },
+    write(data: string) {
+      this.headersSent = true;
+      chunks.push(data);
+      return true;
+    },
+    end() {
+      this.writableEnded = true;
+    },
+    once() {},
+    removeListener() {},
+  };
+
+  const stream = new ReadableStream({
+    start(controller) {
+      const enc = new TextEncoder();
+      controller.enqueue(
+        enc.encode(
+          'data: {"id":"1","choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","function":{"name":"tool_a","arguments":"{\\"a\\":"}}]}}]}\n\n'
+        )
+      );
+      controller.enqueue(
+        enc.encode(
+          'data: {"id":"1","choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_a","function":{"arguments":"1}"}}]}}]}\n\n'
+        )
+      );
+      controller.enqueue(
+        enc.encode(
+          'data: {"id":"1","choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_b","function":{"name":"tool_b","arguments":"{\\"b\\":2}"}}]}}]}\n\n'
+        )
+      );
+      controller.enqueue(
+        enc.encode('data: {"id":"1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n')
+      );
+      controller.enqueue(enc.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+
+  const dummyProvider: IProvider = {
+    id: "test",
+    name: "Test",
+    buildUrl: () => "http://test",
+    buildHeaders: () => ({}),
+    transformRequestBody: (ctx) => ctx.body,
+  };
+
+  await pipeSseStream(
+    new Response(stream, { status: 200 }),
+    mockRes,
+    {
+      req: {} as any,
+      res: mockRes,
+      targetModel: "gpt-4o",
+      clientFormat: "openai",
+      targetFormat: "openai",
+      body: { stream: true },
+      is1mContext: false,
+      reqTag: "TEST",
+      requestId: "req-unindexed",
+      startTime: Date.now(),
+      clientTool: "test",
+      rawModel: "gpt-4o",
+      rtkStats: { compressedTokens: 0, tokensSaved: 0 },
+    },
+    dummyProvider
+  );
+
+  const toolCalls = chunks
+    .join("")
+    .split("\n")
+    .filter((l) => l.startsWith("data:") && !l.includes("[DONE]"))
+    .map((l) => JSON.parse(l.slice(5).trim()))
+    .flatMap((c) => c.choices?.[0]?.delta?.tool_calls ?? []);
+
+  assert.equal(toolCalls.length, 2);
+  assert.equal(toolCalls[0].function.name, "tool_a");
+  assert.deepEqual(JSON.parse(toolCalls[0].function.arguments), { a: 1 });
+  assert.equal(toolCalls[1].function.name, "tool_b");
+  assert.deepEqual(JSON.parse(toolCalls[1].function.arguments), { b: 2 });
+});
+
+test("MimoProvider - sequential rescued tool calls get monotonic indices across chunks and flush", async () => {
+  const provider = new MimoProvider();
+  const chunks: string[] = [];
+  const mockRes: any = {
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    setHeader() {
+      this.headersSent = true;
+    },
+    flushHeaders() {
+      this.headersSent = true;
+    },
+    write(data: string) {
+      this.headersSent = true;
+      chunks.push(data);
+      return true;
+    },
+    end() {
+      this.writableEnded = true;
+    },
+    once() {},
+    removeListener() {},
+  };
+
+  const tools = [
+    { type: "function", function: { name: "read_file", parameters: { type: "object" } } },
+    { type: "function", function: { name: "write_file", parameters: { type: "object" } } },
+  ];
+  const stream = new ReadableStream({
+    start(controller) {
+      const enc = new TextEncoder();
+      controller.enqueue(
+        enc.encode(
+          'data: {"id":"m1","choices":[{"index":0,"delta":{"content":"<tool_call>{\\"name\\":\\"read_file\\",\\"arguments\\":{\\"path\\":\\"a.ts\\"}}</tool_call>"}}]}\n\n'
+        )
+      );
+      controller.enqueue(
+        enc.encode(
+          'data: {"id":"m1","choices":[{"index":0,"delta":{"content":"<tool_call>{\\"name\\":\\"write_file\\",\\"arguments\\":{\\"path\\":\\"b.ts\\"}}</tool_call>"}}]}\n\n'
+        )
+      );
+      controller.enqueue(
+        enc.encode('data: {"id":"m1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n')
+      );
+      controller.enqueue(enc.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+
+  await pipeSseStream(
+    new Response(stream, { status: 200 }),
+    mockRes,
+    {
+      req: { body: { tools } } as any,
+      res: mockRes,
+      targetModel: "mimo-v2-flash",
+      clientFormat: "openai",
+      targetFormat: "openai",
+      body: { stream: true, tools },
+      is1mContext: false,
+      reqTag: "TEST",
+      requestId: "req-mimo-seq",
+      startTime: Date.now(),
+      clientTool: "test",
+      rawModel: "mimo-v2-flash",
+      rtkStats: { compressedTokens: 0, tokensSaved: 0 },
+    },
+    provider
+  );
+
+  const toolCalls = chunks
+    .join("")
+    .split("\n")
+    .filter((l) => l.startsWith("data:") && !l.includes("[DONE]"))
+    .map((l) => JSON.parse(l.slice(5).trim()))
+    .flatMap((c) => c.choices?.[0]?.delta?.tool_calls ?? []);
+
+  assert.equal(toolCalls.length, 2);
+  assert.equal(toolCalls[0].index, 0);
+  assert.equal(toolCalls[0].function.name, "read_file");
+  assert.equal(toolCalls[1].index, 1);
+  assert.equal(toolCalls[1].function.name, "write_file");
+});
+
+test("toolSchemaMap & responses stream - supports Responses flat/namespace tools and defers role-only headers", async () => {
+  const flatTools = [
+    {
+      type: "function",
+      name: "update_plan",
+      parameters: { type: "object", properties: { steps: { type: "array", items: { type: "string" } } } },
+    },
+    {
+      type: "namespace",
+      name: "fs",
+      tools: [{ type: "function", name: "ls", parameters: { type: "object", properties: {} } }],
+    },
+  ];
+  const schemas = toolSchemaMap(flatTools);
+  const names = extractToolNames(flatTools);
+  assert.ok(schemas.has("update_plan"));
+  assert.ok(schemas.has("ls"));
+  assert.deepEqual([...names].sort(), ["ls", "update_plan"]);
+
+  // Verify clientFormat="responses" defers headers on role-only delta so chunk-2 error throws 429
+  const chunks: string[] = [];
+  const mockRes: any = {
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    setHeader() {
+      this.headersSent = true;
+    },
+    flushHeaders() {
+      this.headersSent = true;
+    },
+    write(data: string) {
+      this.headersSent = true;
+      chunks.push(data);
+      return true;
+    },
+    end() {
+      this.writableEnded = true;
+    },
+    once() {},
+    removeListener() {},
+  };
+  const errStream = new ReadableStream({
+    start(controller) {
+      const enc = new TextEncoder();
+      controller.enqueue(
+        enc.encode('data: {"id":"r1","choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n')
+      );
+      controller.enqueue(
+        enc.encode('data: {"error":{"message":"Rate limit hit","type":"rate_limit_error"}}\n\n')
+      );
+      controller.close();
+    },
+  });
+  const dummyProvider: IProvider = {
+    id: "test",
+    name: "Test",
+    buildUrl: () => "http://test",
+    buildHeaders: () => ({}),
+    transformRequestBody: (ctx) => ctx.body,
+  };
+  await assert.rejects(
+    async () => {
+      await pipeSseStream(
+        new Response(errStream, { status: 200 }),
+        mockRes,
+        {
+          req: { body: { tools: flatTools } } as any,
+          res: mockRes,
+          targetModel: "gpt-4o",
+          clientFormat: "responses",
+          targetFormat: "openai",
+          body: { stream: true },
+          is1mContext: false,
+          reqTag: "TEST",
+          requestId: "req-resp-preheader",
+          startTime: Date.now(),
+          clientTool: "test",
+          rawModel: "gpt-4o",
+          rtkStats: { compressedTokens: 0, tokensSaved: 0 },
+        },
+        dummyProvider
+      );
+    },
+    (err: any) => err.status === 429
+  );
+  assert.equal(mockRes.headersSent, false);
+  assert.equal(chunks.length, 0);
+});
+
+test("RequestCorrector & Nvidia/Responses hardening - Pydantic loc, non-cloneable fail-open, dedup tools, required pruning", () => {
+  assert.equal(
+    parseOutputTokenCap(
+      422,
+      JSON.stringify({
+        detail: [{ loc: ["body", "max_tokens"], msg: "Input should be less than or equal to 4096" }],
+      })
+    ),
+    4096
+  );
+
+  // Non-cloneable body fails open cleanly instead of throwing DataCloneError
+  const nonCloneable: any = {
+    model: "m1",
+    reasoning_effort: "high",
+    fn: () => {},
+  };
+  assert.doesNotThrow(() =>
+    proposeRequestCorrection({
+      providerId: "openai",
+      model: "m1",
+      status: 400,
+      errorText: "Unsupported parameter: 'reasoning_effort' is not supported",
+      sentBody: nonCloneable,
+      usedSteps: new Set(),
+    })
+  );
+
+  // Deduplicate tools across tool_search_output and tools
+  const resp = convertResponsesApiFormat({
+    model: "gpt-4o",
+    input: [
+      { type: "message", role: "user", content: "hi" },
+      {
+        type: "tool_search_call",
+        call_id: "ts_dup",
+        execution: "client",
+        arguments: { query: "weather" },
+      },
+      {
+        type: "tool_search_output",
+        call_id: "ts_dup",
+        execution: "client",
+        tools: [{ type: "function", name: "get_weather", parameters: { type: "object" } }],
+      },
+    ],
+    tools: [{ type: "function", name: "get_weather", parameters: { type: "object" } }],
+  });
+  assert.equal(resp.tools.filter((t: any) => t.function?.name === "get_weather").length, 1);
+
+  // NvidiaProvider prunes boolean properties from required
+  const nvidia = new NvidiaProvider();
+  const nimBody = nvidia.transformRequestBody({
+    targetModel: "meta/llama-3.3-70b-instruct",
+    body: {
+      model: "meta/llama-3.3-70b-instruct",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "test_fn",
+            parameters: {
+              type: "object",
+              properties: { flag: true, query: { type: "string" } },
+              required: ["flag", "query"],
+            },
+          },
+        },
+      ],
+    },
+  } as any);
+  assert.deepEqual(nimBody.tools[0].function.parameters.required, ["query"]);
+});
+
+test("pipeSseStream - responses role-only pre-commit flush emits valid Responses events and sequential duplicate-index tool calls", async () => {
+  const chunks: string[] = [];
+  const mockRes: any = {
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    setHeader() {
+      this.headersSent = true;
+    },
+    flushHeaders() {
+      this.headersSent = true;
+    },
+    write(data: string) {
+      this.headersSent = true;
+      chunks.push(data);
+      return true;
+    },
+    end() {
+      this.writableEnded = true;
+    },
+    once() {},
+    removeListener() {},
+  };
+
+  const happyStream = new ReadableStream({
+    start(controller) {
+      const enc = new TextEncoder();
+      controller.enqueue(
+        enc.encode('data: {"id":"r_happy","choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n')
+      );
+      controller.enqueue(
+        enc.encode('data: {"id":"r_happy","choices":[{"index":0,"delta":{"content":"Hi!"}}]}\n\n')
+      );
+      controller.enqueue(
+        enc.encode('data: {"id":"r_happy","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n')
+      );
+      controller.enqueue(enc.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+
+  const dummyProvider: IProvider = {
+    id: "test",
+    name: "Test",
+    buildUrl: () => "http://test",
+    buildHeaders: () => ({}),
+    transformRequestBody: (ctx) => ctx.body,
+  };
+
+  await pipeSseStream(
+    new Response(happyStream, { status: 200 }),
+    mockRes,
+    {
+      req: {} as any,
+      res: mockRes,
+      targetModel: "gpt-4o",
+      clientFormat: "responses",
+      targetFormat: "openai",
+      body: { stream: true },
+      is1mContext: false,
+      reqTag: "TEST",
+      requestId: "req-resp-happy",
+      startTime: Date.now(),
+      clientTool: "test",
+      rawModel: "gpt-4o",
+      rtkStats: { compressedTokens: 0, tokensSaved: 0 },
+    },
+    dummyProvider
+  );
+
+  const output = chunks.join("");
+  assert.ok(output.startsWith("event: response.created\n"));
+  assert.ok(output.includes('"id":"resp_r_happy"'));
+  assert.equal(output.includes('"delta":{"role":"assistant"}'), false);
+
+  // Verify duplicate index:0 tool calls get sequential index 0 -> 1 (not 1000)
+  const buf = new OrderedToolCallBuffer();
+  buf.feed({
+    choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "a", arguments: "{}" } }] } }],
+  });
+  buf.feed({
+    choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c2", function: { name: "b", arguments: "{}" } }] } }],
+  });
+  const sealed = buf.feed({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+  assert.equal(sealed[0].choices[0].delta.tool_calls[0].index, 0);
+  assert.equal(sealed[1].choices[0].delta.tool_calls[0].index, 1);
 });

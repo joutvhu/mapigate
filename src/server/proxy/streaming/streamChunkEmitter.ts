@@ -16,7 +16,7 @@ import {
   type StreamTrackingState,
 } from "./streamState.js";
 
-function ensureStreamToolCallIds(chunk: any, tracker: StreamToolCallTracker): boolean {
+export function ensureStreamToolCallIds(chunk: any, tracker: StreamToolCallTracker): boolean {
   if (!chunk?.choices?.length) return false;
   let changed = false;
   for (const choice of chunk.choices) {
@@ -70,6 +70,14 @@ export function flushPendingPreCommitChunks(emitter: StreamEmitterState): void {
   if (emitter.pendingPreCommitChunks.length === 0) return;
   const queued = emitter.pendingPreCommitChunks.splice(0);
   for (const item of queued) {
+    if (emitter.clientFormat === "responses" && emitter.responsesState && emitter.targetFormat !== "claude") {
+      const responsesEvents = openAiChunkToResponsesEvents(item.chunk, emitter.responsesState);
+      for (const ev of responsesEvents) {
+        emitter.hasCommittedClientOutput = true;
+        emitter.safeWrite(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`);
+      }
+      continue;
+    }
     emitter.hasCommittedClientOutput = true;
     if (item.rawLine && !emitter.provider.transformResponseChunk && !item.chunkModified) {
       emitter.safeWrite(item.rawLine + "\n\n");
@@ -147,6 +155,16 @@ export function emitStreamChunkToClient(
         }
       }
     } else {
+      if (!emitter.hasCommittedClientOutput && isRoleOnlyOrEmptyDelta(emittedChunk)) {
+        emitter.currentEventName = "";
+        emitter.pendingPreCommitChunks.push({
+          chunk: emittedChunk,
+          rawLine: rawLineForPassthrough,
+          chunkModified,
+        });
+        return;
+      }
+      flushPendingPreCommitChunks(emitter);
       emitter.currentEventName = "";
       const responsesEvents = openAiChunkToResponsesEvents(emittedChunk, emitter.responsesState);
       for (const ev of responsesEvents) {

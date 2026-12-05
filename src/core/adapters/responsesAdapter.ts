@@ -357,10 +357,20 @@ export function convertResponsesApiFormat(body: any): any {
     }
   }
   if (mergedToolsInput.length > 0) {
-    result.tools = normalizeToolsToOpenAi(mergedToolsInput);
-    if (!result.tools) {
+    const normalizedTools = normalizeToolsToOpenAi(mergedToolsInput);
+    if (!normalizedTools) {
       delete result.tools;
       delete result.tool_choice;
+    } else {
+      const seenNames = new Set<string>();
+      result.tools = normalizedTools.filter((t: any) => {
+        const fnName = t?.function?.name || t?.name;
+        if (typeof fnName === "string" && fnName) {
+          if (seenNames.has(fnName)) return false;
+          seenNames.add(fnName);
+        }
+        return true;
+      });
     }
   } else if (result.tools) {
     delete result.tools;

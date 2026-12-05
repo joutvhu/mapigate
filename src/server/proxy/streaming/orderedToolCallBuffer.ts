@@ -57,6 +57,8 @@ export class OrderedToolCallBuffer {
   private readonly queue: QueueSlot[] = [];
   private readonly pending = new Map<string, PendingCall>();
   private readonly slots = new Map<string, QueueSlot>();
+  private readonly activeSlotAlias = new Map<string, string>();
+  private maxSeenTcIndex = -1;
   private bufferedBytes = 0;
 
   constructor(
@@ -133,10 +135,30 @@ export class OrderedToolCallBuffer {
     for (const tc of rawToolCalls) {
       if (!tc || typeof tc !== "object") continue;
       const choiceIndex = choice.index ?? 0;
-      const tcIndex = tc.index ?? 0;
-      const slotKey = `${choiceIndex}:${tcIndex}`;
+      const rawTcIndex = tc.index ?? 0;
+      this.maxSeenTcIndex = Math.max(this.maxSeenTcIndex, rawTcIndex);
+      const baseKey = `${choiceIndex}:${rawTcIndex}`;
+      let slotKey = this.activeSlotAlias.get(baseKey) ?? baseKey;
+      let tcIndex = rawTcIndex;
 
       let call = this.pending.get(slotKey);
+      if (call) {
+        const incomingId = typeof tc.id === "string" && tc.id ? tc.id : undefined;
+        const incomingName =
+          typeof tc.function?.name === "string" && tc.function.name ? tc.function.name : undefined;
+        if (
+          (incomingId && call.id && incomingId !== call.id) ||
+          (incomingName && call.name && incomingName !== call.name)
+        ) {
+          tcIndex = ++this.maxSeenTcIndex;
+          slotKey = `${choiceIndex}:${tcIndex}`;
+          this.activeSlotAlias.set(baseKey, slotKey);
+          call = undefined;
+        } else {
+          tcIndex = call.tcIndex;
+        }
+      }
+
       if (!call) {
         call = {
           slotKey,
@@ -150,8 +172,7 @@ export class OrderedToolCallBuffer {
           metaId: typeof chunk.id === "string" ? chunk.id : undefined,
           metaModel: typeof chunk.model === "string" ? chunk.model : undefined,
           metaCreated: typeof chunk.created === "number" ? chunk.created : undefined,
-          metaFingerprint:
-            typeof chunk.system_fingerprint === "string" ? chunk.system_fingerprint : undefined,
+          metaFingerprint: typeof chunk.system_fingerprint === "string" ? chunk.system_fingerprint : undefined,
         };
         const slot: QueueSlot = { ready: false, slotKey, bytes: 0 };
         this.pending.set(slotKey, call);
@@ -226,6 +247,8 @@ export class OrderedToolCallBuffer {
       this.slots.delete(slotKey);
     }
     this.pending.clear();
+    this.activeSlotAlias.clear();
+    this.maxSeenTcIndex = -1;
   }
 
   private sealAll(requireValidJson: boolean): void {
@@ -256,9 +279,7 @@ export class OrderedToolCallBuffer {
         object: "chat.completion.chunk",
         ...(call.metaCreated !== undefined ? { created: call.metaCreated } : {}),
         ...(call.metaModel !== undefined ? { model: call.metaModel } : {}),
-        ...(call.metaFingerprint !== undefined
-          ? { system_fingerprint: call.metaFingerprint }
-          : {}),
+        ...(call.metaFingerprint !== undefined ? { system_fingerprint: call.metaFingerprint } : {}),
         choices: [
           {
             index: call.choiceIndex,
@@ -282,6 +303,8 @@ export class OrderedToolCallBuffer {
       slot.ready = true;
     }
     this.pending.clear();
+    this.activeSlotAlias.clear();
+    this.maxSeenTcIndex = -1;
   }
 
   private enqueueReady(chunk: any): void {

@@ -123,6 +123,11 @@ function renameWithRetrySync(src: string, dest: string): void {
       return;
     } catch (err: any) {
       if (!retryCodes.has(err?.code) || attempt === 2) throw err;
+      try {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15 * (attempt + 1));
+      } catch {
+        // Fallback if SharedArrayBuffer is unavailable
+      }
     }
   }
 }

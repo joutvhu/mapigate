@@ -74,7 +74,10 @@ export function isRateLimitOrQuotaError(status: number, errorText?: string): boo
       lower.includes("out of credits") ||
       lower.includes("usage limit") ||
       lower.includes("credit limit") ||
-      (lower.includes("quota") && !lower.includes("max_tokens") && !lower.includes("max_completion_tokens"));
+      (lower.includes("quota") &&
+        !lower.includes("max_tokens") &&
+        !lower.includes("max_completion_tokens") &&
+        !lower.includes("max_output_tokens"));
     return explicitQuotaOrBilling;
   }
 

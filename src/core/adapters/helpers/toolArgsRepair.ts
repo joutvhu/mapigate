@@ -160,47 +160,73 @@ export function stripSchemaKeys<T>(schema: T, keys: Set<string>): T {
 }
 
 /**
- * Build a tool-name -> parameter-schema map from OpenAI-style or Anthropic-style tools.
+ * Build a tool-name -> parameter-schema map from OpenAI Chat, OpenAI Responses
+ * (flat / namespace), or Anthropic-style tool definitions.
  */
 export function toolSchemaMap(
   tools?: Array<any>
 ): Map<string, JsonSchemaish> {
   const map = new Map<string, JsonSchemaish>();
-  for (const t of tools ?? []) {
-    // OpenAI style: { type: 'function', function: { name, parameters } }
-    if (
-      t?.type === "function" &&
-      t.function?.name &&
-      t.function?.parameters &&
-      typeof t.function.parameters === "object"
-    ) {
-      map.set(t.function.name, t.function.parameters as JsonSchemaish);
-      continue;
+  const collect = (list?: Array<any>) => {
+    for (const t of list ?? []) {
+      if (!t || typeof t !== "object") continue;
+      if (t.type === "namespace" && Array.isArray(t.tools)) {
+        collect(t.tools);
+        continue;
+      }
+      // OpenAI Chat style: { type: 'function', function: { name, parameters } }
+      if (
+        t.type === "function" &&
+        t.function?.name &&
+        t.function?.parameters &&
+        typeof t.function.parameters === "object"
+      ) {
+        map.set(t.function.name, t.function.parameters as JsonSchemaish);
+        continue;
+      }
+      // OpenAI Responses flat style: { type: 'function', name, parameters }
+      if (
+        t.name &&
+        t.parameters &&
+        typeof t.parameters === "object"
+      ) {
+        map.set(t.name, t.parameters as JsonSchemaish);
+        continue;
+      }
+      // Anthropic style: { name, input_schema }
+      if (
+        t.name &&
+        t.input_schema &&
+        typeof t.input_schema === "object"
+      ) {
+        map.set(t.name, t.input_schema as JsonSchemaish);
+        continue;
+      }
     }
-    // Anthropic style: { name, input_schema }
-    if (
-      t?.name &&
-      t.input_schema &&
-      typeof t.input_schema === "object"
-    ) {
-      map.set(t.name, t.input_schema as JsonSchemaish);
-      continue;
-    }
-  }
+  };
+  collect(tools);
   return map;
 }
 
 /**
- * Extract tool names from an array of OpenAI or Anthropic tool definitions.
+ * Extract tool names from OpenAI Chat, OpenAI Responses, or Anthropic tool definitions.
  */
 export function extractToolNames(tools?: Array<any>): Set<string> {
   const names = new Set<string>();
-  for (const t of tools ?? []) {
-    if (t?.type === "function" && t.function?.name) {
-      names.add(t.function.name);
-    } else if (typeof t?.name === "string") {
-      names.add(t.name);
+  const collect = (list?: Array<any>) => {
+    for (const t of list ?? []) {
+      if (!t || typeof t !== "object") continue;
+      if (t.type === "namespace" && Array.isArray(t.tools)) {
+        collect(t.tools);
+        continue;
+      }
+      if (t.type === "function" && t.function?.name) {
+        names.add(t.function.name);
+      } else if (typeof t.name === "string" && t.name) {
+        names.add(t.name);
+      }
     }
-  }
+  };
+  collect(tools);
   return names;
 }

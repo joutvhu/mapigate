@@ -16,7 +16,7 @@ const FIELD_BOUND_CAP_PATTERNS: RegExp[] = [
     "i"
   ),
   new RegExp(
-    String.raw`${FIELD_PATTERN}\s*(?::\s*)?(?:(?:(?:must|should)\s+be\s+)?(?:less|smaller)\s+than\s+or\s+equal\s+to|(?:(?:must|should)\s+be\s*)?<=|(?:(?:must|should)\s+be\s+)?at\s+most|(?:must|should)\s+not\s+exceed|maximum(?:\s+allowed)?(?:\s+value)?\s+(?:is|of))\s*${CAP_VALUE}`,
+    String.raw`${FIELD_PATTERN}\s*(?::\s*)?(?:(?:input|value)\s+)?(?:(?:(?:must|should)\s+be\s+)?(?:less|smaller)\s+than\s+or\s+equal\s+to|(?:(?:must|should)\s+be\s*)?<=|(?:(?:must|should)\s+be\s+)?at\s+most|(?:must|should)\s+not\s+exceed|maximum(?:\s+allowed)?(?:\s+value)?\s+(?:is|of))\s*${CAP_VALUE}`,
     "i"
   ),
   new RegExp(
@@ -69,6 +69,16 @@ export function extractStructuredErrorEntries(
     }
     if (obj.param !== undefined && obj.param !== null) {
       continue;
+    }
+    if (Array.isArray(obj.loc) && obj.loc.length > 0) {
+      const lastLoc = obj.loc[obj.loc.length - 1];
+      if (typeof lastLoc === "string" && lastLoc.trim()) {
+        const locParam = lastLoc.trim().toLowerCase();
+        params.add(locParam);
+        if ((OUTPUT_TOKEN_FIELDS as readonly string[]).includes(locParam)) {
+          for (const m of msgs) texts.push(`${locParam} ${m}`);
+        }
+      }
     }
     texts.push(...msgs);
     for (const containerKey of ["error", "errors", "detail", "details"] as const) {

@@ -76,6 +76,18 @@ function sanitizeNimSchemaNode(value: unknown): { keep: boolean; value: unknown 
       out[k] = v;
     }
   }
+  if (
+    Array.isArray(out.required) &&
+    !Array.isArray(out.allOf) &&
+    out.properties &&
+    typeof out.properties === "object" &&
+    !Array.isArray(out.properties)
+  ) {
+    const propKeys = new Set(Object.keys(out.properties as Record<string, unknown>));
+    const filteredReq = out.required.filter((r) => typeof r === "string" && propKeys.has(r));
+    if (filteredReq.length > 0) out.required = filteredReq;
+    else delete out.required;
+  }
   return { keep: true, value: out };
 }
 
