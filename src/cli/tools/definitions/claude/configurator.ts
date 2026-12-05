@@ -44,7 +44,11 @@ export const claudeHandler: ToolConfigHandler = {
   },
   async apply({ baseUrl, apiKey, model, claudeModels = {} }) {
     const file = claudePath();
+    const stateFile = claudeStatePath();
+    // Validate and read both files before mutating either on disk
     const cur = readJsonForUpdate(file);
+    const state = readJsonForUpdate(stateFile);
+
     cur.env = {
       ...(cur.env && typeof cur.env === "object" ? cur.env : {}),
       ANTHROPIC_BASE_URL: baseUrl,
@@ -65,8 +69,6 @@ export const claudeHandler: ToolConfigHandler = {
     writeJsonSafe(file, cur);
 
     const written = [file];
-    const stateFile = claudeStatePath();
-    const state = readJsonForUpdate(stateFile);
     if (state.hasCompletedOnboarding !== true) {
       state.hasCompletedOnboarding = true;
       writeJsonSafe(stateFile, state);

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { home, readJsonSafe, writeJsonSafe, rewriteFileSafe } from "../../helpers.js";
+import { home, readJsonSafe, readJsonForUpdate, writeJsonSafe, rewriteFileSafe } from "../../helpers.js";
 import type { ToolConfigHandler } from "../../types.js";
 
 export const clineState = () => path.join(home(), ".cline", "data", "globalState.json");
@@ -20,7 +20,8 @@ export const clineHandler: ToolConfigHandler = {
     };
   },
   async apply({ baseUrl, apiKey, model = "claude-sonnet-4-6" }) {
-    const state = readJsonSafe(clineState()) || {};
+    const state = readJsonForUpdate(clineState());
+    const secrets = readJsonForUpdate(clineSecrets());
     state.actModeApiProvider = "openai";
     state.planModeApiProvider = "openai";
     state.openAiBaseUrl = baseUrl;
@@ -28,7 +29,6 @@ export const clineHandler: ToolConfigHandler = {
     state.planModeOpenAiModelId = model;
     writeJsonSafe(clineState(), state);
 
-    const secrets = readJsonSafe(clineSecrets()) || {};
     secrets.openAiApiKey = apiKey;
     writeJsonSafe(clineSecrets(), secrets);
     return [clineState(), clineSecrets()];

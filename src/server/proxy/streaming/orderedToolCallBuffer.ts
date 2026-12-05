@@ -25,6 +25,10 @@ interface PendingCall {
   type: string;
   args: string;
   extraFields: Record<string, unknown>;
+  metaId?: string;
+  metaModel?: string;
+  metaCreated?: number;
+  metaFingerprint?: string;
 }
 
 interface QueueSlot {
@@ -137,6 +141,11 @@ export class OrderedToolCallBuffer {
           type: typeof tc.type === "string" ? tc.type : "function",
           args: "",
           extraFields: {},
+          metaId: typeof chunk.id === "string" ? chunk.id : undefined,
+          metaModel: typeof chunk.model === "string" ? chunk.model : undefined,
+          metaCreated: typeof chunk.created === "number" ? chunk.created : undefined,
+          metaFingerprint:
+            typeof chunk.system_fingerprint === "string" ? chunk.system_fingerprint : undefined,
         };
         const slot: QueueSlot = { ready: false, slotKey, bytes: 0 };
         this.pending.set(slotKey, call);
@@ -239,8 +248,13 @@ export class OrderedToolCallBuffer {
       OpenAiAdapter.repairToolCalls([assembledCall], this.toolSchemas);
 
       slot.chunk = {
-        id: `chatcmpl_${Date.now()}`,
+        id: call.metaId || `chatcmpl_${Date.now()}`,
         object: "chat.completion.chunk",
+        ...(call.metaCreated !== undefined ? { created: call.metaCreated } : {}),
+        ...(call.metaModel !== undefined ? { model: call.metaModel } : {}),
+        ...(call.metaFingerprint !== undefined
+          ? { system_fingerprint: call.metaFingerprint }
+          : {}),
         choices: [
           {
             index: call.choiceIndex,

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { home, v1, readJsonSafe, writeJsonSafe, rewriteFileSafe } from "../../helpers.js";
+import { home, v1, readJsonSafe, readJsonForUpdate, writeJsonSafe, rewriteFileSafe } from "../../helpers.js";
 import type { ToolConfigHandler } from "../../types.js";
 
 export const opencodePath = () => path.join(home(), ".config", "opencode", "opencode.json");
@@ -22,7 +22,7 @@ export const opencodeHandler: ToolConfigHandler = {
   },
   async apply({ baseUrl, apiKey, model = "claude-sonnet-4-6" }) {
     const file = opencodePath();
-    const cfg = readJsonSafe(file) || {};
+    const cfg = readJsonForUpdate(file);
     cfg.provider = cfg.provider || {};
     cfg.provider["mapigate"] = {
       npm: "@ai-sdk/openai-compatible",

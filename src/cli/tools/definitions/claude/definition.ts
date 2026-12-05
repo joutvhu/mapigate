@@ -39,9 +39,9 @@ export const definition: CliToolDefinition = {
     "claude-3-5-sonnet",
     "claude-3-5-haiku",
   ],
-  powershellTemplate: `$env:ANTHROPIC_BASE_URL = "${DEFAULT_BASE_URL}"\n$env:ANTHROPIC_AUTH_TOKEN = "mapigate-local"\n$env:ANTHROPIC_MODEL = "claude-sonnet-4-6"\n$env:CLAUDE_CODE_AUTO_MODE_SERVER = "0"\nclaude`,
-  bashTemplate: `export ANTHROPIC_BASE_URL="${DEFAULT_BASE_URL}"\nexport ANTHROPIC_AUTH_TOKEN="mapigate-local"\nexport ANTHROPIC_MODEL="claude-sonnet-4-6"\nexport CLAUDE_CODE_AUTO_MODE_SERVER="0"\nclaude`,
-  configFileTemplate: `{\n  "env": {\n    "ANTHROPIC_BASE_URL": "${DEFAULT_BASE_URL}",\n    "ANTHROPIC_AUTH_TOKEN": "mapigate-local",\n    "ANTHROPIC_MODEL": "claude-sonnet-4-6",\n    "CLAUDE_CODE_AUTO_MODE_SERVER": "0"\n  }\n}`,
+  powershellTemplate: `$env:ANTHROPIC_BASE_URL = "${DEFAULT_BASE_URL}"\n$env:ANTHROPIC_AUTH_TOKEN = "mapigate-local"\n$env:ANTHROPIC_MODEL = "claude-sonnet-4-6"\n$env:CLAUDE_CODE_AUTO_MODE_SERVER = "0"\n$env:API_TIMEOUT_MS = "2147483647"\n$env:CLAUDE_ENABLE_STREAM_WATCHDOG = "0"\n$env:CLAUDE_ENABLE_BYTE_WATCHDOG = "0"\n$env:API_FORCE_IDLE_TIMEOUT = "0"\nclaude`,
+  bashTemplate: `export ANTHROPIC_BASE_URL="${DEFAULT_BASE_URL}"\nexport ANTHROPIC_AUTH_TOKEN="mapigate-local"\nexport ANTHROPIC_MODEL="claude-sonnet-4-6"\nexport CLAUDE_CODE_AUTO_MODE_SERVER="0"\nexport API_TIMEOUT_MS="2147483647"\nexport CLAUDE_ENABLE_STREAM_WATCHDOG="0"\nexport CLAUDE_ENABLE_BYTE_WATCHDOG="0"\nexport API_FORCE_IDLE_TIMEOUT="0"\nclaude`,
+  configFileTemplate: `{\n  "env": {\n    "ANTHROPIC_BASE_URL": "${DEFAULT_BASE_URL}",\n    "ANTHROPIC_AUTH_TOKEN": "mapigate-local",\n    "ANTHROPIC_MODEL": "claude-sonnet-4-6",\n    "CLAUDE_CODE_AUTO_MODE_SERVER": "0",\n    "API_TIMEOUT_MS": "2147483647",\n    "CLAUDE_ENABLE_STREAM_WATCHDOG": "0",\n    "CLAUDE_ENABLE_BYTE_WATCHDOG": "0",\n    "API_FORCE_IDLE_TIMEOUT": "0"\n  }\n}`,
   guideSteps: [
     { step: 1, title: "Install Claude Code", desc: "npm install -g @anthropic-ai/claude-code" },
     { step: 2, title: "Set Base URL", desc: `Point ANTHROPIC_BASE_URL to Mapigate Port ${DEFAULT_PORT}`, value: DEFAULT_BASE_URL, copyable: true },

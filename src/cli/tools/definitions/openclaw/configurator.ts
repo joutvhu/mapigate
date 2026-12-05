@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { home, v1, readJsonSafe, writeJsonSafe, rewriteFileSafe, DEFAULT_PORT } from "../../helpers.js";
+import { home, v1, readJsonSafe, readJsonForUpdate, writeJsonSafe, rewriteFileSafe, DEFAULT_PORT } from "../../helpers.js";
 import type { ToolConfigHandler } from "../../types.js";
 
 export const openclawPath = () => path.join(home(), ".openclaw", "config.json");
@@ -19,7 +19,7 @@ export const openclawHandler: ToolConfigHandler = {
   },
   async apply({ baseUrl, apiKey }) {
     const file = openclawPath();
-    const cfg = readJsonSafe(file) || {};
+    const cfg = readJsonForUpdate(file);
     cfg.baseUrl = v1(baseUrl);
     cfg.apiKey = apiKey;
     writeJsonSafe(file, cfg);

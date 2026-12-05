@@ -115,6 +115,31 @@ export function readJsonForUpdate(file: string): Record<string, any> {
   return parsed as Record<string, any>;
 }
 
+function renameWithRetrySync(src: string, dest: string): void {
+  const retryCodes = new Set(["EPERM", "EBUSY", "EACCES"]);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      fs.renameSync(src, dest);
+      return;
+    } catch (err: any) {
+      if (!retryCodes.has(err?.code) || attempt === 2) throw err;
+    }
+  }
+}
+
+async function renameWithRetryAsync(src: string, dest: string): Promise<void> {
+  const retryCodes = new Set(["EPERM", "EBUSY", "EACCES"]);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await fsp.rename(src, dest);
+      return;
+    } catch (err: any) {
+      if (!retryCodes.has(err?.code) || attempt === 2) throw err;
+      await new Promise((r) => setTimeout(r, 15 * (attempt + 1)));
+    }
+  }
+}
+
 export function atomicWriteFileSync(file: string, content: string): void {
   const dir = path.dirname(file);
   if (!fs.existsSync(dir)) {
@@ -135,7 +160,7 @@ export function atomicWriteFileSync(file: string, content: string): void {
     }
     fs.closeSync(fd);
     fd = undefined;
-    fs.renameSync(tempFile, file);
+    renameWithRetrySync(tempFile, file);
   } catch (err) {
     if (fd !== undefined) {
       try {
@@ -167,7 +192,7 @@ export async function atomicWriteFileAsync(file: string, content: string): Promi
     }
     await handle.close();
     handle = undefined;
-    await fsp.rename(tempFile, file);
+    await renameWithRetryAsync(tempFile, file);
   } catch (err) {
     if (handle !== undefined) {
       try {

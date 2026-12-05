@@ -1,5 +1,5 @@
 import path from "node:path";
-import { home, v1, readJsonSafe, writeJsonSafe, rewriteFileSafe } from "../../helpers.js";
+import { home, v1, readJsonSafe, readJsonForUpdate, writeJsonSafe, rewriteFileSafe } from "../../helpers.js";
 import type { ToolConfigHandler } from "../../types.js";
 
 export const droidPath = () => path.join(home(), ".factory", "settings.json");
@@ -20,7 +20,7 @@ export const droidHandler: ToolConfigHandler = {
   },
   async apply({ baseUrl, apiKey, model = "claude-sonnet-4-6" }) {
     const file = droidPath();
-    const cfg = readJsonSafe(file) || {};
+    const cfg = readJsonForUpdate(file);
     const others = (cfg.customModels || []).filter(
       (m: any) => !m.id?.includes("Mapigate") && !m.id?.includes("9Router")
     );

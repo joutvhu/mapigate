@@ -60,6 +60,172 @@ test("RequestCorrector - parses output token caps and clamps thinking.budget_tok
   assert.equal(memory.clampBody("groq", "qwen-32b", body), true);
   assert.equal(body.max_tokens, 8192);
   assert.equal(body.thinking.budget_tokens, 7168);
+
+  // Verify cap < 2048 removes thinking instead of setting invalid budget_tokens < 1024
+  const lowCapBody: any = {
+    model: "qwen-32b",
+    max_tokens: 4096,
+    thinking: { type: "enabled", budget_tokens: 2048 },
+  };
+  memory.clampBody("groq", "qwen-32b", lowCapBody, 1500);
+  assert.equal(lowCapBody.max_tokens, 1500);
+  assert.equal("thinking" in lowCapBody, false);
+});
+
+test("RequestCorrector - strict reasoning matching and tool_calls[].id cascade", () => {
+  // Must NOT falsely strip `reasoning` when error refers to `reasoning_content` or `reasoning block`
+  const falseMatch1 = proposeRequestCorrection({
+    providerId: "openrouter",
+    model: "m1",
+    status: 400,
+    errorText: "Invalid message: missing reasoning_content in assistant turn",
+    sentBody: { model: "m1", reasoning: { effort: "high" } },
+    usedSteps: new Set(),
+  });
+  assert.equal(falseMatch1, null);
+
+  const falseMatch2 = proposeRequestCorrection({
+    providerId: "openrouter",
+    model: "m1",
+    status: 400,
+    errorText: "Invalid reasoning block in messages[0]",
+    sentBody: { model: "m1", reasoning: { effort: "high" } },
+    usedSteps: new Set(),
+  });
+  assert.equal(falseMatch2, null);
+
+  // Repairs invalid tool_calls[].id and cascades to tool_call_id
+  const toolHistory = proposeRequestCorrection({
+    providerId: "openai",
+    model: "m1",
+    status: 400,
+    errorText: "Invalid messages[1].id: must contain only letters, digits, '-' or '_'",
+    sentBody: {
+      model: "m1",
+      messages: [
+        { role: "assistant", tool_calls: [{ id: "bad/tc:1", type: "function", function: { name: "f", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "bad/tc:1", content: "ok" },
+      ],
+    },
+    usedSteps: new Set(),
+  });
+  assert.equal(toolHistory?.step, "history_record");
+  const newId = toolHistory!.body.messages[0].tool_calls[0].id;
+  assert.match(newId, /^rs_[a-f0-9]{24}$/);
+  assert.equal(toolHistory!.body.messages[1].tool_call_id, newId);
+});
+
+test("pipeSseStream + NvidiaProvider - restores split '_mpg_arg_type' across sealed chunks and preserves chunk metadata", async () => {
+  const provider = new NvidiaProvider();
+  const chunks: string[] = [];
+  const mockRes: any = {
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    setHeader() {
+      this.headersSent = true;
+    },
+    flushHeaders() {
+      this.headersSent = true;
+    },
+    write(data: string) {
+      this.headersSent = true;
+      chunks.push(data);
+      return true;
+    },
+    end() {
+      this.writableEnded = true;
+    },
+    once() {},
+    removeListener() {},
+  };
+
+  const context: any = {
+    req: { body: { tools: [] } },
+    res: mockRes,
+    targetModel: "meta/llama-3.3-70b-instruct",
+    clientFormat: "openai",
+    targetFormat: "openai",
+    body: {
+      model: "meta/llama-3.3-70b-instruct",
+      stream: true,
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "search_tool",
+            parameters: {
+              type: "object",
+              properties: { type: { type: "string" } },
+            },
+          },
+        },
+      ],
+    },
+    is1mContext: false,
+    reqTag: "TEST",
+    requestId: "req-nim-split",
+    startTime: Date.now(),
+    clientTool: "test",
+    rawModel: "meta/llama-3.3-70b-instruct",
+    rtkStats: { compressedTokens: 0, tokensSaved: 0 },
+  };
+  context.body = provider.transformRequestBody(context);
+
+  const stream = new ReadableStream({
+    start(controller) {
+      const enc = new TextEncoder();
+      controller.enqueue(
+        enc.encode(
+          'data: {"id":"chatcmpl-orig","created":1700000,"model":"meta/llama-3.3-70b-instruct","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"search_tool","arguments":"{\\"_mpg_arg"}}]},"finish_reason":null}]}\n\n'
+        )
+      );
+      controller.enqueue(
+        enc.encode(
+          'data: {"id":"chatcmpl-orig","created":1700000,"model":"meta/llama-3.3-70b-instruct","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"_type\\":\\"file\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n'
+        )
+      );
+      controller.enqueue(enc.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+
+  await pipeSseStream(new Response(stream, { status: 200 }), mockRes, context, provider);
+  const dataLines = chunks
+    .join("")
+    .split("\n")
+    .filter((l) => l.startsWith("data:") && !l.includes("[DONE]"))
+    .map((l) => JSON.parse(l.slice(5).trim()));
+
+  const toolChunk = dataLines.find((c) => c.choices?.[0]?.delta?.tool_calls);
+  assert.ok(toolChunk);
+  assert.equal(toolChunk.id, "chatcmpl-orig");
+  assert.equal(toolChunk.model, "meta/llama-3.3-70b-instruct");
+  assert.equal(toolChunk.created, 1700000);
+  assert.deepEqual(JSON.parse(toolChunk.choices[0].delta.tool_calls[0].function.arguments), {
+    type: "file",
+  });
+});
+
+test("ResponsesAdapter - reusing call_id after failed tool_search_call keeps later completed search", () => {
+  const converted = convertResponsesApiFormat({
+    model: "gpt-4o",
+    input: [
+      { type: "tool_search_call", call_id: "ts_reuse", execution: "client", status: "failed", arguments: {} },
+      { type: "tool_search_call", call_id: "ts_reuse", execution: "client", status: "completed", arguments: { query: "ok" } },
+      {
+        type: "tool_search_output",
+        call_id: "ts_reuse",
+        execution: "client",
+        status: "completed",
+        tools: [{ type: "function", name: "found_fn", parameters: { type: "object" } }],
+      },
+    ],
+  });
+  assert.equal(converted.messages.length, 2);
+  assert.equal(converted.messages[0].tool_calls[0].function.name, "tool_search");
+  assert.equal(converted.messages[1].tool_call_id, "ts_reuse");
+  assert.ok(converted.tools.some((t: any) => t.function?.name === "found_fn"));
 });
 
 test("RequestCorrector - strips stream_options, rejected reasoning controls, and repairs history IDs", () => {

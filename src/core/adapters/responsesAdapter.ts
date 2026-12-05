@@ -141,28 +141,38 @@ export function convertResponsesApiFormat(body: any): any {
 
   const discoveredSearchTools: any[] = [];
   const clientSearchExecutions = new Map<string, string>();
-  const unfinishedClientSearchCalls = new Set<string>();
-  for (const item of inputItems) {
+  const latestSearchCallIdx = new Map<string, number>();
+  const omittedSearchIndices = new Set<number>();
+
+  for (let idx = 0; idx < inputItems.length; idx++) {
+    const item = inputItems[idx];
     if (!item || typeof item !== "object") continue;
+    const callId = typeof item.call_id === "string" && item.call_id ? item.call_id : undefined;
     if (
       (item.type === "tool_search_call" || item.type === "tool_search_output") &&
-      typeof item.call_id === "string" &&
-      item.call_id &&
+      callId &&
       (item.execution === "client" || item.execution === "server")
     ) {
-      clientSearchExecutions.set(item.call_id, item.execution);
+      clientSearchExecutions.set(callId, item.execution);
     }
-    if (
-      item.type === "tool_search_call" &&
-      typeof item.call_id === "string" &&
-      item.call_id &&
-      (item.status === "in_progress" || item.status === "incomplete" || item.status === "failed")
-    ) {
-      unfinishedClientSearchCalls.add(item.call_id);
+    const exec = item.execution ?? (callId ? clientSearchExecutions.get(callId) : undefined);
+    if (exec !== "client") continue;
+
+    if (item.type === "tool_search_call") {
+      if (callId) latestSearchCallIdx.set(callId, idx);
+      if (item.status === "in_progress" || item.status === "incomplete" || item.status === "failed") {
+        omittedSearchIndices.add(idx);
+      }
+    } else if (item.type === "tool_search_output" && callId) {
+      const latestIdx = latestSearchCallIdx.get(callId);
+      if (latestIdx !== undefined && omittedSearchIndices.has(latestIdx)) {
+        omittedSearchIndices.add(idx);
+      }
     }
   }
 
-  for (const item of inputItems) {
+  for (let idx = 0; idx < inputItems.length; idx++) {
+    const item = inputItems[idx];
     const itemType = item.type || (item.role ? "message" : null);
 
     if (itemType === "message") {
@@ -196,10 +206,7 @@ export function convertResponsesApiFormat(body: any): any {
       const exec =
         item.execution ??
         (typeof item.call_id === "string" ? clientSearchExecutions.get(item.call_id) : undefined);
-      if (
-        exec === "client" &&
-        (!item.call_id || !unfinishedClientSearchCalls.has(item.call_id))
-      ) {
+      if (exec === "client" && !omittedSearchIndices.has(idx)) {
         if (pendingToolResults.length > 0) {
           for (const tr of pendingToolResults) {
             result.messages.push(tr);
@@ -230,10 +237,7 @@ export function convertResponsesApiFormat(body: any): any {
       const exec =
         item.execution ??
         (typeof item.call_id === "string" ? clientSearchExecutions.get(item.call_id) : undefined);
-      if (
-        exec === "client" &&
-        (!item.call_id || !unfinishedClientSearchCalls.has(item.call_id))
-      ) {
+      if (exec === "client" && !omittedSearchIndices.has(idx)) {
         if (currentAssistantMsg) {
           result.messages.push(currentAssistantMsg);
           currentAssistantMsg = null;
