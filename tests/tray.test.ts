@@ -41,3 +41,11 @@ test("Tray - isTraySupported returns boolean", () => {
   const supported = isGeneralTraySupported();
   assert.equal(typeof supported, "boolean");
 });
+
+test("Tray - tray.ps1 avoids Add-Type runtime C# compiler and emits opening event", () => {
+  const scriptPath = resolveScriptPath();
+  const content = fs.readFileSync(scriptPath, "utf8");
+  assert.equal(/Add-Type\s+@["']/i.test(content), false, "tray.ps1 must not invoke Add-Type C# compilation (csc.exe)");
+  assert.ok(content.includes("DefinePInvokeMethod"), "tray.ps1 should use in-memory Reflection.Emit P/Invoke");
+  assert.ok(content.includes("Add_Opening"), "tray.ps1 should emit opening event for lazy autostart menu sync");
+});

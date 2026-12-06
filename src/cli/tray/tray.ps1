@@ -4,48 +4,59 @@ param([string]$IconPath, [string]$Tooltip)
 
 $ErrorActionPreference = "Stop"
 
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-
-public static class WinDpiAwareness {
-  public static IntPtr PerMonitorAwareV2 { get { return new IntPtr(-4); } }
-  public static IntPtr PerMonitorAware { get { return new IntPtr(-3); } }
-
-  [DllImport("user32.dll")]
-  public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-
-  [DllImport("user32.dll")]
-  public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
-
-  [DllImport("shcore.dll")]
-  public static extern int SetProcessDpiAwareness(int value);
-
-  [DllImport("user32.dll")]
-  public static extern bool SetProcessDPIAware();
-}
-"@
-
 function Enable-HighDpiAwareness {
-  $contexts = @(
-    [WinDpiAwareness]::PerMonitorAwareV2,
-    [WinDpiAwareness]::PerMonitorAware
-  )
+  try {
+    # Use Reflection.Emit P/Invoke in memory instead of Add-Type C# source
+    # to avoid spawning csc.exe / cvtres.exe on every Windows startup.
+    $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly(
+      (New-Object System.Reflection.AssemblyName "WinDpiDyn"),
+      [System.Reflection.Emit.AssemblyBuilderAccess]::Run
+    )
+    $mod = $asm.DefineDynamicModule("WinDpiDyn")
+    $tb = $mod.DefineType(
+      "WinDpiNative",
+      [System.Reflection.TypeAttributes]::Public -bor
+      [System.Reflection.TypeAttributes]::Abstract -bor
+      [System.Reflection.TypeAttributes]::Sealed
+    )
+    $mAttrs = [System.Reflection.MethodAttributes]::Public -bor
+      [System.Reflection.MethodAttributes]::Static -bor
+      [System.Reflection.MethodAttributes]::PinvokeImpl
+    $cc = [Runtime.InteropServices.CallingConvention]::Winapi
+    $cs = [Runtime.InteropServices.CharSet]::Auto
 
-  foreach ($context in $contexts) {
-    try {
-      if ([WinDpiAwareness]::SetProcessDpiAwarenessContext($context)) { break }
-    } catch {}
-  }
+    $m1 = $tb.DefinePInvokeMethod("SetProcessDpiAwarenessContext", "user32.dll", $mAttrs, [System.Reflection.CallingConventions]::Standard, [bool], @([IntPtr]), $cc, $cs)
+    $m1.SetImplementationFlags([System.Reflection.MethodImplAttributes]::PreserveSig)
 
-  try { [WinDpiAwareness]::SetProcessDpiAwareness(2) | Out-Null } catch {}
-  try { [WinDpiAwareness]::SetProcessDPIAware() | Out-Null } catch {}
+    $m2 = $tb.DefinePInvokeMethod("SetThreadDpiAwarenessContext", "user32.dll", $mAttrs, [System.Reflection.CallingConventions]::Standard, [IntPtr], @([IntPtr]), $cc, $cs)
+    $m2.SetImplementationFlags([System.Reflection.MethodImplAttributes]::PreserveSig)
 
-  foreach ($context in $contexts) {
-    try {
-      $previous = [WinDpiAwareness]::SetThreadDpiAwarenessContext($context)
-      if ($previous -ne [IntPtr]::Zero) { break }
-    } catch {}
+    $m3 = $tb.DefinePInvokeMethod("SetProcessDpiAwareness", "shcore.dll", $mAttrs, [System.Reflection.CallingConventions]::Standard, [int], @([int]), $cc, $cs)
+    $m3.SetImplementationFlags([System.Reflection.MethodImplAttributes]::PreserveSig)
+
+    $m4 = $tb.DefinePInvokeMethod("SetProcessDPIAware", "user32.dll", $mAttrs, [System.Reflection.CallingConventions]::Standard, [bool], @(), $cc, $cs)
+    $m4.SetImplementationFlags([System.Reflection.MethodImplAttributes]::PreserveSig)
+
+    $native = $tb.CreateType()
+    $contexts = @([IntPtr]::new(-4), [IntPtr]::new(-3))
+
+    foreach ($context in $contexts) {
+      try {
+        if ($native::SetProcessDpiAwarenessContext($context)) { break }
+      } catch {}
+    }
+
+    try { $native::SetProcessDpiAwareness(2) | Out-Null } catch {}
+    try { $native::SetProcessDPIAware() | Out-Null } catch {}
+
+    foreach ($context in $contexts) {
+      try {
+        $previous = $native::SetThreadDpiAwarenessContext($context)
+        if ($previous -ne [IntPtr]::Zero) { break }
+      } catch {}
+    }
+  } catch {
+    # Fail-open: tray remains functional with default system DPI scaling
   }
 }
 
@@ -67,6 +78,7 @@ $script:notifyIcon.Text = $Tooltip
 $script:notifyIcon.Visible = $true
 
 $script:menu = New-Object System.Windows.Forms.ContextMenuStrip
+$script:menu.Add_Opening({ Write-Event @{ type = "opening" } })
 $script:notifyIcon.ContextMenuStrip = $script:menu
 $script:items = @()
 

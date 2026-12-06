@@ -111,13 +111,28 @@ function handleMenuClick(index: number, options: TrayOptions): void {
   }
 }
 
+function syncAutostartMenuItem(): void {
+  try {
+    const enabled = isAutoStartEnabled();
+    activeTray?.updateItem(
+      MENU_INDEX.AUTOSTART,
+      enabled ? "✓ Auto-start on Boot" : "Enable Auto-start on Boot",
+      true
+    );
+  } catch {
+    // ignore
+  }
+}
+
 export function initTray(options: TrayOptions): TrayController | null {
   if (!isTraySupported()) {
     return null;
   }
 
   try {
-    const autostart = isAutoStartEnabled();
+    // When started by the OS autostart boot wrapper, skip synchronous reg.exe spawns at boot
+    // and sync exact state lazily when the user opens the tray menu.
+    const autostart = process.env.MAPIGATE_AUTOSTART_BOOT === "1" ? true : isAutoStartEnabled();
     const items = buildTrayItems(options.port, autostart);
 
     if (process.platform === "win32") {
@@ -127,6 +142,7 @@ export function initTray(options: TrayOptions): TrayController | null {
         tooltip: `Mapigate - Port ${options.port}`,
         items,
         onClick: (index) => handleMenuClick(index, options),
+        onMenuOpening: syncAutostartMenuItem,
       });
     } else {
       activeTray = initUnixTray({

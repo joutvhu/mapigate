@@ -17,6 +17,7 @@ export interface WinTrayOptions {
   tooltip: string;
   items: TrayMenuItem[];
   onClick: (index: number) => void;
+  onMenuOpening?: () => void;
 }
 
 export interface TrayController {
@@ -67,7 +68,7 @@ export function resolveIconPath(): string {
 }
 
 export function initWinTray(options: WinTrayOptions): TrayController | null {
-  const { iconPath, tooltip, items, onClick } = options;
+  const { iconPath, tooltip, items, onClick, onMenuOpening } = options;
   clickHandler = onClick;
 
   const scriptPath = resolveScriptPath();
@@ -106,6 +107,8 @@ export function initWinTray(options: WinTrayOptions): TrayController | null {
       const evt = JSON.parse(line);
       if (evt.type === "click" && clickHandler) {
         clickHandler(evt.index);
+      } else if (evt.type === "opening" && onMenuOpening) {
+        onMenuOpening();
       }
     } catch {
       // ignore
