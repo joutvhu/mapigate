@@ -83,6 +83,10 @@ export function formatModelGroupTitle(key: string): string {
     "deepseek-v4-1-flash": "DeepSeek V4.1 Flash",
     "minimax-m2-7": "MiniMax M2.7",
     "minimax-m3": "MiniMax M3",
+    "ergo-1-0": "Ergo 1.0",
+    "nova-2-lite": "Nova 2 Lite",
+    "nova-pro": "Nova Pro",
+    "nova-lite": "Nova Lite",
     "codestral": "Codestral",
     "mistral-small": "Mistral Small",
   };
@@ -100,6 +104,7 @@ export function formatModelGroupTitle(key: string): string {
  */
 export function getModelFamily(key: string): { id: string; name: string } {
   const k = key.toLowerCase();
+  if (k.includes("ergo") || /(^|-)nova(-|$)/.test(k)) return { id: "amazon", name: "Amazon (Ergo & Nova)" };
   if (k.includes("llama")) return { id: "llama", name: "Meta Llama" };
   if (k.includes("qwen") || k.includes("qwq")) return { id: "qwen", name: "Qwen" };
   if (k.includes("deepseek")) return { id: "deepseek", name: "DeepSeek" };

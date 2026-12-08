@@ -55,7 +55,7 @@ test("FreeTier - Provider metadata schema extension is populated correctly", () 
   assert.equal(coarena.freeTier.scope, "models");
   assert.deepEqual(
     coarena.freeTier.models?.map((m) => m.id),
-    ["gpt-6-luna", "gemini-3-8-flash", "deepseek-v4-1-flash-1017"]
+    ["ergo-1-0", "gpt-6-luna", "gemini-3-8-flash", "deepseek-v4-1-flash-1017"]
   );
 
   const itera = getRegistryProvider("iteracompute");

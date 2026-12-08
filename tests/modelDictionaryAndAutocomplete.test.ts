@@ -106,6 +106,18 @@ test("ModelDictionary - new generation models resolution (GPT-6, GPT-5, GLM-5, D
   assert.equal(resolveModelDisplayName("qwen3-coder-next"), "Qwen3 Coder Next");
   assert.equal(resolveModelDisplayName("glm-5.3-flash"), "GLM-5.3 Flash");
   assert.equal(resolveModelDisplayName("glm-5"), "GLM-5");
+
+  // Amazon Ergo & Nova
+  assert.equal(resolveModelDisplayName("ergo-1.0"), "Ergo 1.0");
+  assert.equal(resolveModelDisplayName("ergo-1-0"), "Ergo 1.0");
+  assert.equal(resolveModelDisplayName("amazon/ergo-1.0"), "Ergo 1.0");
+  assert.equal(resolveModelDisplayName("nova-2-pro"), "Nova 2 Pro");
+  assert.equal(resolveModelDisplayName("nova-2-lite"), "Nova 2 Lite");
+  assert.equal(resolveModelDisplayName("amazon/nova-2-lite-v1"), "Nova 2 Lite V1");
+  assert.equal(resolveModelDisplayName("nova-premier"), "Nova Premier");
+  assert.equal(resolveModelDisplayName("nova-pro"), "Nova Pro");
+  assert.equal(resolveModelDisplayName("nova-lite"), "Nova Lite");
+  assert.equal(resolveModelDisplayName("nova-micro"), "Nova Micro");
 });
 
 test("ModelDictionary - vendor prefix removal", () => {

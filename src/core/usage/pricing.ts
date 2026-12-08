@@ -264,9 +264,25 @@ export const MODEL_PRICING: Record<string, ModelPricingRates> = {
   "minimax-m2.5":                 { input: 0.30,  output: 1.20,  cached: 0.06,  reasoning: 1.20,   cache_creation: 0.30  },
   "minimax-m2.1":                 { input: 0.20,  output: 1.10,  cached: 0.04,  reasoning: 1.10,   cache_creation: 0.20  },
   "minimax-text-01":              { input: 0.20,  output: 1.10,  cached: 0.04,  reasoning: 1.10,   cache_creation: 0.20  },
+
+  // === Amazon (Ergo & Nova) ===
+  "ergo-1.0":                     { input: 1.00,  output: 3.00,  cached: 0.03,    reasoning: 3.00,  cache_creation: 1.25 },
+  "nova-2-pro":                   { input: 1.25,  output: 10.00, cached: 0.3125,  reasoning: 10.00, cache_creation: 0    },
+  "nova-2-lite":                  { input: 0.30,  output: 2.50,  cached: 0.075,   reasoning: 2.50,  cache_creation: 0    },
+  "nova-premier":                 { input: 2.50,  output: 12.50, cached: 0.625,   reasoning: 12.50, cache_creation: 0    },
+  "nova-pro":                     { input: 0.80,  output: 3.20,  cached: 0.20,    reasoning: 3.20,  cache_creation: 0    },
+  "nova-lite":                    { input: 0.06,  output: 0.24,  cached: 0.015,   reasoning: 0.24,  cache_creation: 0    },
+  "nova-micro":                   { input: 0.035, output: 0.14,  cached: 0.00875, reasoning: 0.14,  cache_creation: 0    },
 };
 
 export const PATTERN_PRICING: Array<{ pattern: RegExp; pricing: ModelPricingRates }> = [
+  { pattern: /(?:^|[/.:-])ergo(?:[.-]1(?:[.-]0)?)?(?:$|[/.:-])/i, pricing: { input: 1.00,  output: 3.00,  cached: 0.03,    reasoning: 3.00,  cache_creation: 1.25 } },
+  { pattern: /(?:^|[/.:-])nova-2[.-]pro/i,                          pricing: { input: 1.25,  output: 10.00, cached: 0.3125,  reasoning: 10.00, cache_creation: 0    } },
+  { pattern: /(?:^|[/.:-])nova-2[.-]lite/i,                         pricing: { input: 0.30,  output: 2.50,  cached: 0.075,   reasoning: 2.50,  cache_creation: 0    } },
+  { pattern: /(?:^|[/.:-])nova-premier/i,                           pricing: { input: 2.50,  output: 12.50, cached: 0.625,   reasoning: 12.50, cache_creation: 0    } },
+  { pattern: /(?:^|[/.:-])nova-pro/i,                               pricing: { input: 0.80,  output: 3.20,  cached: 0.20,    reasoning: 3.20,  cache_creation: 0    } },
+  { pattern: /(?:^|[/.:-])nova-lite/i,                              pricing: { input: 0.06,  output: 0.24,  cached: 0.015,   reasoning: 0.24,  cache_creation: 0    } },
+  { pattern: /(?:^|[/.:-])nova-micro/i,                             pricing: { input: 0.035, output: 0.14,  cached: 0.00875, reasoning: 0.14,  cache_creation: 0    } },
   { pattern: /minimax.*flash/i,            pricing: { input: 0.15,  output: 0.60,  cached: 0.03,  reasoning: 0.60,   cache_creation: 0.15  } },
   { pattern: /minimax.*(m3|m2\.7|m2\.5)/i, pricing: { input: 0.30,  output: 1.20,  cached: 0.06,  reasoning: 1.20,   cache_creation: 0.30  } },
   { pattern: /minimax/i,                   pricing: { input: 0.30,  output: 1.20,  cached: 0.06,  reasoning: 1.20,   cache_creation: 0.30  } },

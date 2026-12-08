@@ -172,6 +172,16 @@ export const MODEL_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = {
   "kimi-for-coding": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 262144, maxOutput: 65536 },
   "kimi-k2.7-code": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 262144, maxOutput: 65536 },
 
+  // Amazon Ergo & Nova
+  "ergo-1.0": { vision: false, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 131072 },
+  "ergo-1-0": { vision: false, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 131072 },
+  "nova-2-pro": { vision: true, pdf: true, videoInput: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 64000 },
+  "nova-2-lite": { vision: true, pdf: true, videoInput: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 64000 },
+  "nova-premier": { vision: true, pdf: true, videoInput: true, reasoning: false, contextWindow: 1000000, maxOutput: 10000 },
+  "nova-pro": { vision: true, pdf: true, videoInput: true, reasoning: false, contextWindow: 300000, maxOutput: 10000 },
+  "nova-lite": { vision: true, pdf: true, videoInput: true, reasoning: false, contextWindow: 300000, maxOutput: 10000 },
+  "nova-micro": { vision: false, pdf: false, videoInput: false, reasoning: false, contextWindow: 128000, maxOutput: 10000 },
+
   // OpenAI image generation
   "gpt-image-1": { imageOutput: true, tools: false },
 };

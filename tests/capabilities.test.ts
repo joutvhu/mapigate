@@ -149,6 +149,25 @@ test("Capabilities - resolves model capabilities from provider metadata SSOT", (
   assert.equal(dsReasoner.vision, false);
   assert.equal(dsReasoner.reasoning, true);
   assert.equal(dsReasoner.thinkingCanDisable, false);
+
+  // Amazon Ergo & Nova models
+  const ergoOpenRouter = getCapabilitiesForModel("openrouter", "amazon/ergo-1.0");
+  assert.equal(ergoOpenRouter.vision, false);
+  assert.equal(ergoOpenRouter.reasoning, true);
+  assert.equal(ergoOpenRouter.contextWindow, 1000000);
+  assert.equal(ergoOpenRouter.maxOutput, 131072);
+
+  const nova2Lite = getCapabilitiesForModel("openrouter", "amazon/nova-2-lite-v1");
+  assert.equal(nova2Lite.vision, true);
+  assert.equal(nova2Lite.videoInput, true);
+  assert.equal(nova2Lite.reasoning, true);
+  assert.equal(nova2Lite.contextWindow, 1000000);
+  assert.equal(nova2Lite.maxOutput, 64000);
+
+  const novaMicro = getCapabilitiesForModel(null, "nova-micro");
+  assert.equal(novaMicro.vision, false);
+  assert.equal(novaMicro.reasoning, false);
+  assert.equal(novaMicro.contextWindow, 128000);
 });
 
 test("Capabilities - aggregateComboCapabilities union and intersection", () => {

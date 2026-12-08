@@ -261,6 +261,15 @@ export const STANDARD_MODELS: Record<string, string> = {
   "grok-3": "Grok 3",
   "grok-2": "Grok 2",
 
+  // ── Amazon (Ergo & Nova) ──
+  "ergo-1.0": "Ergo 1.0",
+  "nova-2-pro": "Nova 2 Pro",
+  "nova-2-lite": "Nova 2 Lite",
+  "nova-premier": "Nova Premier",
+  "nova-pro": "Nova Pro",
+  "nova-lite": "Nova Lite",
+  "nova-micro": "Nova Micro",
+
   // ── Common MITM / Agent Modes ──
   "auto": "Auto (Agent Mode)",
   "simple-task": "Simple Task",

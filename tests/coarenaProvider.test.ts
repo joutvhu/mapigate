@@ -37,6 +37,10 @@ test("Coarena Provider - metadata, aliases, and assets", () => {
   assert.ok(fs.existsSync(iconPng), "icon.png must exist");
 
   const modelIds = item.models.map((m) => m.id);
+  assert.ok(modelIds.includes("ergo-1-0"));
+  assert.ok(modelIds.includes("nova-2-lite"));
+  assert.ok(modelIds.includes("nova-pro"));
+  assert.ok(modelIds.includes("nova-lite"));
   assert.ok(modelIds.includes("deepseek-v4-1-flash-1017"));
   assert.ok(modelIds.includes("gpt-6-1-sol"));
   assert.ok(modelIds.includes("gemini-4-argon"));

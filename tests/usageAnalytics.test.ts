@@ -377,6 +377,61 @@ test("pricing - resolves known and pattern-matched model pricing", () => {
   assert.equal(mmFlash.input, 0.15);
   assert.equal(mmFlash.output, 0.60);
   assert.equal(mmFlash.cached, 0.03);
+
+  // Amazon Ergo & Nova pricing (direct, dot/dash, vendor prefix, Bedrock IDs)
+  const ergo = getPricingForModel("coarena", "ergo-1-0");
+  assert.ok(ergo);
+  assert.equal(ergo.input, 1.0);
+  assert.equal(ergo.output, 3.0);
+  assert.equal(ergo.cached, 0.03);
+  assert.equal(ergo.cache_creation, 1.25);
+
+  const ergoBedrock = getPricingForModel("bedrock", "global.amazon.ergo-1.0");
+  assert.ok(ergoBedrock);
+  assert.equal(ergoBedrock.input, 1.0);
+  assert.equal(ergoBedrock.output, 3.0);
+
+  const nova2Pro = getPricingForModel("bedrock", "amazon.nova-2-pro-preview-20251202-v1:0");
+  assert.ok(nova2Pro);
+  assert.equal(nova2Pro.input, 1.25);
+  assert.equal(nova2Pro.output, 10.0);
+  assert.equal(nova2Pro.cached, 0.3125);
+
+  const nova2Lite = getPricingForModel("openrouter", "amazon/nova-2-lite-v1");
+  assert.ok(nova2Lite);
+  assert.equal(nova2Lite.input, 0.30);
+  assert.equal(nova2Lite.output, 2.50);
+  assert.equal(nova2Lite.cached, 0.075);
+
+  const novaPremier = getPricingForModel("bedrock", "amazon.nova-premier-v1:0");
+  assert.ok(novaPremier);
+  assert.equal(novaPremier.input, 2.50);
+  assert.equal(novaPremier.output, 12.50);
+  assert.equal(novaPremier.cached, 0.625);
+
+  const novaPro = getPricingForModel("coarena", "nova-pro");
+  assert.ok(novaPro);
+  assert.equal(novaPro.input, 0.80);
+  assert.equal(novaPro.output, 3.20);
+  assert.equal(novaPro.cached, 0.20);
+
+  const novaLite = getPricingForModel("coarena", "nova-lite");
+  assert.ok(novaLite);
+  assert.equal(novaLite.input, 0.06);
+  assert.equal(novaLite.output, 0.24);
+  assert.equal(novaLite.cached, 0.015);
+
+  const novaMicro = getPricingForModel("openrouter", "amazon/nova-micro-v1");
+  assert.ok(novaMicro);
+  assert.equal(novaMicro.input, 0.035);
+  assert.equal(novaMicro.output, 0.14);
+  assert.equal(novaMicro.cached, 0.00875);
+
+  // Ensure SenseNova is not matched by Amazon Nova patterns
+  const senseNova = getPricingForModel("sensenova", "sensenova-6.8-flash");
+  assert.ok(senseNova);
+  assert.equal(senseNova.input, 1.0);
+  assert.equal(senseNova.output, 4.0);
 });
 
 test("pricing - calculates token cost accurately with caching and reasoning tiers", () => {

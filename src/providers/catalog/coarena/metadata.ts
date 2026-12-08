@@ -36,12 +36,37 @@ export const metadata: ProviderRegistryItem = {
     limitType: "credits",
     note: "Daily allowance (list price, resets midnight UTC) • 10 RPM • 2 concurrent",
     models: [
+      { id: "ergo-1-0", limit: "Daily allowance • 10 RPM • 2 concurrent" },
       { id: "gpt-6-luna", limit: "Daily allowance • 10 RPM • 2 concurrent" },
       { id: "gemini-3-8-flash", limit: "Daily allowance • 10 RPM • 2 concurrent" },
       { id: "deepseek-v4-1-flash-1017", limit: "Daily allowance • 10 RPM • 2 concurrent" },
     ],
   },
   models: [
+    {
+      id: "ergo-1-0",
+      name: "Ergo 1.0",
+      capabilities: ["tools"],
+      contextLength: 1000000,
+    },
+    {
+      id: "nova-2-lite",
+      name: "Nova 2 Lite",
+      capabilities: ["tools", "vision"],
+      contextLength: 1000000,
+    },
+    {
+      id: "nova-pro",
+      name: "Nova Pro",
+      capabilities: ["tools", "vision"],
+      contextLength: 300000,
+    },
+    {
+      id: "nova-lite",
+      name: "Nova Lite",
+      capabilities: ["tools", "vision"],
+      contextLength: 300000,
+    },
     {
       id: "deepseek-v4-1-flash-1017",
       name: "DeepSeek V4.1 Flash 1017",

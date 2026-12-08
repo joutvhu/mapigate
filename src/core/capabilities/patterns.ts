@@ -162,4 +162,14 @@ export const PATTERN_CAPABILITIES: Array<{ pattern: string; caps: Partial<ModelC
   { pattern: "*mistral-large*", caps: { vision: true, contextWindow: 256000 } },
   { pattern: "*codestral*", caps: { contextWindow: 256000 } },
   { pattern: "*mistral*", caps: { contextWindow: 128000 } },
+
+  // ── Amazon Ergo & Nova ──
+  { pattern: "*ergo-1.0*", caps: { vision: false, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 131072 } },
+  { pattern: "*ergo-1-0*", caps: { vision: false, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 131072 } },
+  { pattern: "*nova-2-pro*", caps: { vision: true, pdf: true, videoInput: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 64000 } },
+  { pattern: "*nova-2-lite*", caps: { vision: true, pdf: true, videoInput: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 64000 } },
+  { pattern: "*nova-premier*", caps: { vision: true, pdf: true, videoInput: true, reasoning: false, contextWindow: 1000000, maxOutput: 10000 } },
+  { pattern: "*nova-pro*", caps: { vision: true, pdf: true, videoInput: true, reasoning: false, contextWindow: 300000, maxOutput: 10000 } },
+  { pattern: "*nova-lite*", caps: { vision: true, pdf: true, videoInput: true, reasoning: false, contextWindow: 300000, maxOutput: 10000 } },
+  { pattern: "*nova-micro*", caps: { vision: false, pdf: false, videoInput: false, reasoning: false, contextWindow: 128000, maxOutput: 10000 } },
 ];
