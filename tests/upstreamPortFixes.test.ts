@@ -62,10 +62,10 @@ describe("Upstream 9router Port Fixes", () => {
 
   describe("3. Antigravity hub and Gemini 4 Argon tiers", () => {
     it("uses antigravity client version and User-Agent", () => {
-      assert.equal(ANTIGRAVITY_IDE_VERSION, "2.38.0");
-      assert.equal(ANTIGRAVITY_CHANGELIST, "1035709027");
-      assert.ok(ANTIGRAVITY_USER_AGENT.includes("hub/2.38.0"));
-      assert.ok(ANTIGRAVITY_USER_AGENT.includes("cl=1035709027"));
+      assert.equal(ANTIGRAVITY_IDE_VERSION, "2.39.0");
+      assert.equal(ANTIGRAVITY_CHANGELIST, "1038497264");
+      assert.ok(ANTIGRAVITY_USER_AGENT.includes("hub/2.39.0"));
+      assert.ok(ANTIGRAVITY_USER_AGENT.includes("cl=1038497264"));
     });
 
     it("registers gemini-4-argon medium and low tiers", () => {
