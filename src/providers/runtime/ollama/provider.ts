@@ -20,9 +20,12 @@ export class OllamaProvider extends BaseProvider {
 
   public override buildUrl(context: ProviderRequestContext): string {
     const psd = context.account?.providerSpecificData || {};
-    const host = (psd.baseUrl || context.provider?.baseUrl || "https://ollama.com").replace(/\/+$/, "");
-    if (host.includes("/v1") || host.includes("/api/chat")) {
+    const host = (psd.baseUrl || context.provider?.baseUrl || "https://ollama.com").trim().replace(/\/+$/, "");
+    if (host.endsWith("/api/chat") || host.includes("/chat/completions")) {
       return host;
+    }
+    if (host.endsWith("/v1")) {
+      return `${host}/chat/completions`;
     }
     return `${host}/v1/chat/completions`;
   }

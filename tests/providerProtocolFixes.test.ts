@@ -8,6 +8,7 @@ import { isResponsesModel } from "../src/providers/runtime/opencode/types.js";
 import { GrokSubscriptionProvider } from "../src/providers/runtime/grok-cli/provider.js";
 import { PerplexityProvider } from "../src/providers/catalog/perplexity/provider.js";
 import { OllamaProvider } from "../src/providers/runtime/ollama/provider.js";
+import { OllamaLocalProvider } from "../src/providers/catalog/ollama-local/provider.js";
 import { CommandcodeProvider } from "../src/providers/catalog/commandcode/provider.js";
 import {
   createOpenAiClientStreamWriter,
@@ -352,4 +353,43 @@ test("custom execution helper and commandcode support clientFormat='responses'",
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test("ollama-local: resolves custom LAN baseUrl, /v1, and native /api/chat execution", async () => {
+  const ollamaLocal = new OllamaLocalProvider();
+  assert.equal(ollamaLocal.resolveTargetFormat("qwen2.5-coder:14b", "anthropic"), "openai");
+
+  const lanBaseCtx = makeContext({
+    provider: { id: "ollama-local", name: "Ollama Local", baseUrl: "http://localhost:11434/api/chat", format: "ollama" } as any,
+    account: {
+      id: "acc_mac",
+      providerId: "ollama-local",
+      name: "Mac-mini-M4-16g",
+      rawApiKey: "",
+      isActive: true,
+      providerSpecificData: { baseUrl: "http://192.168.1.130:11434" },
+    },
+  });
+  assert.equal(ollamaLocal.buildUrl(lanBaseCtx), "http://192.168.1.130:11434/v1/chat/completions");
+  assert.equal(ollamaLocal.shouldExecute(lanBaseCtx), false);
+
+  const lanV1Ctx = makeContext({
+    ...lanBaseCtx,
+    account: {
+      ...lanBaseCtx.account!,
+      providerSpecificData: { baseUrl: "http://192.168.1.130:11434/v1" },
+    },
+  });
+  assert.equal(ollamaLocal.buildUrl(lanV1Ctx), "http://192.168.1.130:11434/v1/chat/completions");
+  assert.equal(ollamaLocal.shouldExecute(lanV1Ctx), false);
+
+  const lanNativeCtx = makeContext({
+    ...lanBaseCtx,
+    account: {
+      ...lanBaseCtx.account!,
+      providerSpecificData: { baseUrl: "http://192.168.1.130:11434/api/chat" },
+    },
+  });
+  assert.equal(ollamaLocal.buildUrl(lanNativeCtx), "http://192.168.1.130:11434/api/chat");
+  assert.equal(ollamaLocal.shouldExecute(lanNativeCtx), true);
 });

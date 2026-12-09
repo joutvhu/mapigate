@@ -122,6 +122,7 @@ export abstract class BaseProvider implements IProvider {
       rawBase.includes("/chat/completions") ||
       rawBase.includes("/messages") ||
       rawBase.includes("/responses") ||
+      rawBase.includes("/api/chat") ||
       rawBase.includes("/generateAssistantResponse");
 
     if (hasTerminalPath) {
@@ -251,8 +252,8 @@ export abstract class BaseProvider implements IProvider {
         ? reg.validateUrl
         : undefined;
     let rawBase = (
-      context.baseUrl ||
       psd.baseUrl ||
+      context.baseUrl ||
       this.defaultBaseUrl ||
       regValidateUrl ||
       reg?.baseUrl ||
@@ -392,7 +393,10 @@ export abstract class BaseProvider implements IProvider {
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("ENOTFOUND")) {
+        const cause = err instanceof Error ? (err as any).cause : undefined;
+        const causeDetail = cause ? String(cause?.message || cause?.code || "") : "";
+        const fullMsg = causeDetail && !msg.includes(causeDetail) ? `${msg} (${causeDetail})` : msg;
+        if (fullMsg.includes("ENOTFOUND")) {
           const hostMatch = rawBase.match(/https?:\/\/([^/]+)/);
           const host = hostMatch ? hostMatch[1] : rawBase;
           lastError = `Domain "${host}" could not be resolved (DNS ENOTFOUND). The service may be offline or moved.`;
@@ -401,7 +405,7 @@ export abstract class BaseProvider implements IProvider {
           const port = portMatch ? ` (port ${portMatch[1]})` : "";
           lastError = `Local server for ${this.name} is not running on ${rawBase}. Start ${this.name}${port} to connect.`;
         } else {
-          lastError = `Failed to connect to ${url}: ${msg}`;
+          lastError = `Failed to connect to ${url}: ${fullMsg}`;
         }
       }
     }

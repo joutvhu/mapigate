@@ -120,6 +120,25 @@ describe("Model Scanner - Candidate URL Resolution", () => {
     assert.ok(urls.includes("http://127.0.0.1:11434/api/tags"));
     assert.ok(urls.includes("http://127.0.0.1:11434/v1/models"));
   });
+
+  test("strips /api/chat suffix for Ollama and resolves /api/tags, /v1/models, /models", () => {
+    const urls = resolveCandidateUrls("http://localhost:11434/api/chat", "ollama", "ollama-local");
+    assert.deepEqual(urls, [
+      "http://localhost:11434/api/tags",
+      "http://localhost:11434/v1/models",
+      "http://localhost:11434/models",
+    ]);
+    assert.ok(!urls.some((u) => u.includes("/api/chat/")));
+  });
+
+  test("strips /v1 suffix when resolving Ollama /api/tags and /v1/models", () => {
+    const urls = resolveCandidateUrls("http://192.168.1.130:11434/v1", "ollama", "ollama-local");
+    assert.deepEqual(urls, [
+      "http://192.168.1.130:11434/api/tags",
+      "http://192.168.1.130:11434/v1/models",
+      "http://192.168.1.130:11434/models",
+    ]);
+  });
 });
 
 describe("Model Scanner - Response Payload Extraction", () => {
@@ -612,6 +631,62 @@ describe("Model Scanner - Network Probing & Error Handling", () => {
       assert.ok(probedUrl?.includes("token-plan-sgp.xiaomimimo.com"));
     } finally {
       globalThis.fetch = origFetch;
+    }
+  });
+
+  it("uses account providerSpecificData.baseUrl for ollama-local instead of default localhost", async () => {
+    const mockOllama = http.createServer((req, res) => {
+      if (req.url === "/api/tags") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            models: [
+              { name: "qwen2.5-coder:14b", model: "qwen2.5-coder:14b" },
+              { name: "llama3.2:latest", model: "llama3.2:latest" },
+            ],
+          })
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => mockOllama.listen(0, "127.0.0.1", () => resolve()));
+    const mockOllamaPort = (mockOllama.address() as { port: number }).port;
+    const accId = `acc-ollama-lan-${Date.now()}`;
+
+    ProviderRepository.ensureProviderExists("ollama-local");
+    ProviderRepository.addAccount({
+      id: accId,
+      providerId: "ollama-local",
+      name: "Mac-mini-M4-16g",
+      rawApiKey: "",
+      providerSpecificData: { baseUrl: `http://127.0.0.1:${mockOllamaPort}` },
+    });
+
+    try {
+      const scanDirect = await scanProviderModels({
+        providerId: "ollama-local",
+        accountId: accId,
+      });
+      assert.equal(scanDirect.success, true);
+      assert.equal(scanDirect.endpointUrl, `http://127.0.0.1:${mockOllamaPort}/api/tags`);
+      assert.equal(scanDirect.count, 2);
+      assert.equal(scanDirect.models[0].id, "qwen2.5-coder:14b");
+
+      // Even if caller passes the default provider baseUrl (e.g. ScanModelsModal initial value),
+      // the account's configured providerSpecificData.baseUrl must not be shadowed.
+      const scanWithDefaultBase = await scanProviderModels({
+        providerId: "ollama-local",
+        accountId: accId,
+        baseUrl: "http://localhost:11434/api/chat",
+      });
+      assert.equal(scanWithDefaultBase.success, true);
+      assert.equal(scanWithDefaultBase.endpointUrl, `http://127.0.0.1:${mockOllamaPort}/api/tags`);
+    } finally {
+      ProviderRepository.deleteAccount(accId);
+      await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
     }
   });
 });

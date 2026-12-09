@@ -51,6 +51,7 @@ export async function scanProviderModels(options: ScanModelsOptions): Promise<Sc
 
     // Resolve missing parameters from ProviderRepository if providerId is specified
     let dbProvider: any;
+    let hasExplicitBaseOverride = false;
     if (providerId) {
       dbProvider = ProviderRepository.getProviderById(providerId);
 
@@ -74,6 +75,19 @@ export async function scanProviderModels(options: ScanModelsOptions): Promise<Sc
           };
         }
       }
+
+      const defaultKnownUrls = new Set(
+        [
+          dbProvider?.modelsUrl,
+          registryItem?.modelsUrl,
+          dbProvider?.baseUrl,
+          registryItem?.baseUrl,
+        ]
+          .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+          .map((u) => u.trim().replace(/\/+$/, ""))
+      );
+      const normalizedOptionBase = options.baseUrl ? options.baseUrl.trim().replace(/\/+$/, "") : "";
+      hasExplicitBaseOverride = Boolean(normalizedOptionBase && !defaultKnownUrls.has(normalizedOptionBase));
 
       if (!baseUrl) {
         baseUrl = dbProvider?.modelsUrl || registryItem?.modelsUrl || dbProvider?.baseUrl || registryItem?.baseUrl;
@@ -186,7 +200,11 @@ export async function scanProviderModels(options: ScanModelsOptions): Promise<Sc
       }
     }
 
-    if (!baseUrl) {
+    const hasAnyAccountBaseUrl = accountsToScan.some(
+      (a) => typeof a.providerSpecificData?.baseUrl === "string" && a.providerSpecificData.baseUrl.trim().length > 0
+    );
+
+    if (!baseUrl && !hasAnyAccountBaseUrl) {
       return {
         success: false,
         models: [],
@@ -195,14 +213,16 @@ export async function scanProviderModels(options: ScanModelsOptions): Promise<Sc
       };
     }
 
-    const candidateUrls = resolveCandidateUrls(baseUrl, format, providerId, registryItem, region);
-    if (candidateUrls.length === 0) {
-      return {
-        success: false,
-        models: [],
-        count: 0,
-        error: "No candidate endpoint URLs could be resolved from the provided baseUrl.",
-      };
+    if (baseUrl) {
+      const candidateUrls = resolveCandidateUrls(baseUrl, format, providerId, registryItem, region);
+      if (candidateUrls.length === 0 && !hasAnyAccountBaseUrl) {
+        return {
+          success: false,
+          models: [],
+          count: 0,
+          error: "No candidate endpoint URLs could be resolved from the provided baseUrl.",
+        };
+      }
     }
 
     const modelsById = new Map<string, ScannedModel>();
@@ -215,16 +235,29 @@ export async function scanProviderModels(options: ScanModelsOptions): Promise<Sc
     // Scan using all candidate accounts delegated to provider instance
     for (const account of accountsToScan) {
       const accountRegion = account.region || account.providerSpecificData?.region || region;
+      const accountBaseUrl =
+        !hasExplicitBaseOverride && typeof account.providerSpecificData?.baseUrl === "string"
+          ? account.providerSpecificData.baseUrl.trim()
+          : "";
+      const effectiveBaseUrl = accountBaseUrl || baseUrl;
+      const effectivePsd =
+        hasExplicitBaseOverride && account.providerSpecificData
+          ? { ...account.providerSpecificData, baseUrl: undefined }
+          : account.providerSpecificData;
+      const effectiveAccount =
+        hasExplicitBaseOverride && account.providerSpecificData
+          ? { ...account, providerSpecificData: effectivePsd }
+          : account;
 
       const probeRes = await providerInstance.probeModels?.({
-        account,
+        account: effectiveAccount,
         apiKey: account.apiKey,
-        baseUrl,
+        baseUrl: effectiveBaseUrl,
         customHeaders,
         format,
         timeoutMs,
         region: accountRegion,
-        providerSpecificData: account.providerSpecificData,
+        providerSpecificData: effectivePsd,
       });
 
       if (probeRes?.success) {

@@ -195,13 +195,19 @@ export function resolveCandidateUrls(
     cleanBase = cleanBase.slice(0, cleanBase.length - "/usage".length).replace(/\/+$/, "");
     lowerBase = cleanBase.toLowerCase();
     add(`${cleanBase}/models`);
+  } else if (lowerBase.endsWith("/api/chat")) {
+    cleanBase = cleanBase.slice(0, cleanBase.length - "/api/chat".length).replace(/\/+$/, "");
+    lowerBase = cleanBase.toLowerCase();
   }
 
   // 3. Ollama special endpoints
   if (isOllama) {
-    add(`${cleanBase}/api/tags`);
-    add(`${cleanBase}/v1/models`);
-    add(`${cleanBase}/models`);
+    const ollamaHost = lowerBase.endsWith("/v1")
+      ? cleanBase.slice(0, cleanBase.length - "/v1".length).replace(/\/+$/, "")
+      : cleanBase;
+    add(`${ollamaHost}/api/tags`);
+    add(`${ollamaHost}/v1/models`);
+    add(`${ollamaHost}/models`);
   }
 
   // 4. If custom host is provided, prioritize cleanBase endpoints and skip default cloud registry URLs

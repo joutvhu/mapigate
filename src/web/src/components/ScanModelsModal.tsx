@@ -50,6 +50,8 @@ export const ScanModelsModal: React.FC<ScanModelsModalProps> = ({
 
   const customBaseUrlRef = useRef(customBaseUrl);
   customBaseUrlRef.current = customBaseUrl;
+  const initialBaseUrlRef = useRef(initialBaseUrl);
+  initialBaseUrlRef.current = initialBaseUrl;
   const existingModelsRef = useRef(existingModels);
   existingModelsRef.current = existingModels;
   const onApplyModelsRef = useRef(onApplyModels);
@@ -63,9 +65,10 @@ export const ScanModelsModal: React.FC<ScanModelsModalProps> = ({
     setNoAccountsConfigured(false);
     try {
       const targetBaseUrl = forcedBaseUrl !== undefined ? forcedBaseUrl : customBaseUrlRef.current;
+      const trimmedBaseUrl = targetBaseUrl.trim();
       const result = await scanProviderModels({
         providerId: provider.id,
-        baseUrl: targetBaseUrl.trim() || undefined,
+        baseUrl: trimmedBaseUrl && trimmedBaseUrl !== initialBaseUrlRef.current.trim() ? trimmedBaseUrl : undefined,
       });
       if (seq !== scanSeqRef.current) return;
 

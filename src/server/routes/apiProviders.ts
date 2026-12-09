@@ -137,16 +137,25 @@ providerRouter.post("/validate", async (req, res) => {
     reg?.authType === "none";
 
   // Ollama local check
-  if (pId === "ollama-local" || pId.includes("ollama")) {
-    const host = (providerSpecificData?.baseUrl || "http://127.0.0.1:11434").replace(/\/+$/, "");
+  if (pId === "ollama-local" || (pId.includes("ollama") && !apiKey)) {
+    const rawHost = (providerSpecificData?.baseUrl || "http://127.0.0.1:11434").trim().replace(/\/+$/, "");
+    const host = rawHost.replace(/\/(api\/chat|api\/tags|v1)$/, "");
     try {
       const probeRes = await fetch(`${host}/api/tags`, {
         signal: AbortSignal.timeout(4000),
       });
-      res.json({ valid: probeRes.ok || probeRes.status === 200 });
+      if (probeRes.ok || probeRes.status === 200) {
+        res.json({ valid: true });
+      } else {
+        res.json({
+          valid: false,
+          error: `Ollama at ${host} returned HTTP ${probeRes.status}: ${probeRes.statusText}`,
+        });
+      }
       return;
     } catch (err: any) {
-      res.json({ valid: false, error: `Could not connect to Ollama at ${host}: ${err.message}` });
+      const detail = err?.cause?.message || err?.cause?.code || err?.message || "Connection failed";
+      res.json({ valid: false, error: `Could not connect to Ollama at ${host}: ${detail}` });
       return;
     }
   }
