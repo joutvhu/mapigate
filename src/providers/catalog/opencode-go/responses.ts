@@ -75,7 +75,11 @@ export async function executeOpenCodeGoResponses(
 
   const rawBody = context.body || req?.body || {};
   const isStreaming = rawBody.stream !== false && !isPanel;
-  const payload = buildOpenCodeGoResponsesPayload(rawBody, targetModel, clientFormat);
+  const payload = buildOpenCodeGoResponsesPayload(rawBody, targetModel, clientFormat, {
+    targetEffort: context.targetEffort,
+    clientEffort: context.clientEffort,
+    providerThinkingMode: context.provider?.thinkingMode,
+  });
 
   const abortController = new AbortController();
   const onClose = () => abortController.abort();

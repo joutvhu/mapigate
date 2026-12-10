@@ -1,4 +1,5 @@
 import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
+import { resolveTargetEffortFromContext } from "../../../core/thinking/effortResolver.js";
 
 export const OPENCODE_GO_RESPONSES_URL = "https://opencode.ai/inference/go/openai/v1/responses";
 const MAX_TOOL_NAME_LEN = 128;
@@ -211,9 +212,24 @@ function mapResponseFormatToText(baseBody: any): Record<string, any> | undefined
   return textObj;
 }
 
-export function buildOpenCodeGoResponsesPayload(rawBody: any, model: string, clientFormat: string): any {
+export function buildOpenCodeGoResponsesPayload(
+  rawBody: any,
+  model: string,
+  clientFormat: string,
+  options?: { targetEffort?: string; clientEffort?: string; providerThinkingMode?: string }
+): any {
   const baseBody =
     clientFormat === "anthropic" ? AnthropicAdapter.anthropicToOpenAi(rawBody) : { ...(rawBody || {}) };
+
+  const effortRes = resolveTargetEffortFromContext({
+    providerId: "opencode-go",
+    targetModel: model,
+    targetEffort: options?.targetEffort,
+    clientEffort: options?.clientEffort,
+    body: baseBody,
+    providerThinkingMode: options?.providerThinkingMode,
+  });
+  const cleanModel = effortRes.cleanModel || model;
 
   let input: any[] = [];
   let instructions: string | undefined = typeof baseBody.instructions === "string" ? baseBody.instructions : undefined;
@@ -250,12 +266,12 @@ export function buildOpenCodeGoResponsesPayload(rawBody: any, model: string, cli
     input = [{ type: "message", role: "user", content: [{ type: "input_text", text: "..." }] }];
   }
 
-  const out: Record<string, any> = { model, input, stream: true, store: false };
+  const out: Record<string, any> = { model: cleanModel, input, stream: true, store: false };
   if (instructions) out.instructions = instructions;
 
   const maxOut = baseBody.max_output_tokens ?? baseBody.max_completion_tokens ?? baseBody.max_tokens;
   if (maxOut !== undefined) out.max_output_tokens = maxOut;
-  if (baseBody.temperature !== undefined && !/^gpt-/i.test(model)) {
+  if (baseBody.temperature !== undefined && !/^gpt-/i.test(cleanModel)) {
     out.temperature = baseBody.temperature;
   }
   if (baseBody.top_p !== undefined) out.top_p = baseBody.top_p;
@@ -263,10 +279,19 @@ export function buildOpenCodeGoResponsesPayload(rawBody: any, model: string, cli
   const textConfig = mapResponseFormatToText(baseBody);
   if (textConfig) out.text = textConfig;
 
-  if (baseBody.reasoning && typeof baseBody.reasoning === "object" && !Array.isArray(baseBody.reasoning)) {
+  if (typeof effortRes.effort === "string") {
+    const existingReasoning =
+      baseBody.reasoning && typeof baseBody.reasoning === "object" && !Array.isArray(baseBody.reasoning)
+        ? baseBody.reasoning
+        : {};
+    out.reasoning = { summary: "auto", ...existingReasoning, effort: effortRes.effort };
+  } else if (
+    effortRes.effort === undefined &&
+    baseBody.reasoning &&
+    typeof baseBody.reasoning === "object" &&
+    !Array.isArray(baseBody.reasoning)
+  ) {
     out.reasoning = { summary: "auto", ...baseBody.reasoning };
-  } else if (baseBody.reasoning_effort !== undefined) {
-    out.reasoning = { effort: baseBody.reasoning_effort, summary: "auto" };
   }
 
   if (Array.isArray(baseBody.tools) && baseBody.tools.length > 0) {

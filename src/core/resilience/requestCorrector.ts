@@ -61,7 +61,7 @@ const REASONING_PATHS: Array<{ path: string[]; paramNames: string[]; fieldRegex:
   },
   {
     path: ["reasoning"],
-    paramNames: ["reasoning"],
+    paramNames: ["reasoning", "reasoning.effort"],
     fieldRegex: /(?<![\w.])['"`]?reasoning(?:\.effort)?['"`]?(?![\w.])(?!\s+(?:block|item|content))/i,
   },
   {

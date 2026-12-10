@@ -3,6 +3,7 @@ import { OpenAiCompatibleProvider } from "../../core/base/openAiProvider.js";
 import type { ModelCallResult, ProviderProbeContext, ProviderProbeResult, ProviderRequestContext } from "../../core/types.js";
 import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
 import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
+import { resolveTargetEffortFromContext } from "../../../core/thinking/effortResolver.js";
 import { extractSessionId } from "../../../server/proxy/executorHelpers.js";
 import { metadata } from "./metadata.js";
 import { getOpenCodeGoUsage } from "./quota.js";
@@ -83,25 +84,52 @@ export class OpencodeGoProvider extends OpenAiCompatibleProvider {
   public override transformRequestBody(context: ProviderRequestContext): any {
     if (context.targetFormat === "claude") {
       const modelToUse = this.resolveUpstreamModelId(context);
+      const providerId = context.provider?.id || this.id;
+      const effortRes = resolveTargetEffortFromContext({
+        providerId,
+        targetModel: modelToUse || context.targetModel,
+        targetEffort: context.targetEffort,
+        clientEffort: context.clientEffort,
+        body: context.body,
+        providerThinkingMode: context.provider?.thinkingMode,
+      });
+      const resolvedModel = effortRes.cleanModel || modelToUse;
       const converted =
         context.clientFormat === "anthropic"
-          ? { ...context.body, model: modelToUse }
+          ? { ...context.body, model: resolvedModel }
           : {
               ...AnthropicAdapter.openAiToAnthropic(
                 context.body,
-                modelToUse || context.targetModel,
-                context.provider?.id || this.id
+                resolvedModel || context.targetModel,
+                providerId
               ),
-              model: modelToUse,
+              model: resolvedModel,
             };
+      delete converted.reasoning_effort;
 
-      // OpenCode Go's /messages transport uses adaptive thinking + output_config.effort for DeepSeek.
-      if (
-        stripThinkingSuffix(context.targetModel).startsWith("deepseek") &&
-        converted?.output_config?.effort &&
-        !converted.thinking
+      const isDeepSeek = stripThinkingSuffix(context.targetModel).startsWith("deepseek");
+      const supportsOutputEffort =
+        effortRes.caps.thinkingFormat === "claude-adaptive" ||
+        (isDeepSeek && effortRes.caps.reasoning !== false);
+
+      if (supportsOutputEffort && typeof effortRes.effort === "string") {
+        converted.output_config = { ...(converted.output_config || {}), effort: effortRes.effort };
+        if (isDeepSeek && !converted.thinking) {
+          converted.thinking = { type: "adaptive" };
+        }
+      } else if (
+        converted.output_config &&
+        typeof converted.output_config === "object" &&
+        "effort" in converted.output_config &&
+        (!supportsOutputEffort || effortRes.effort === null)
       ) {
-        converted.thinking = { type: "adaptive" };
+        const nextOc = { ...converted.output_config };
+        delete nextOc.effort;
+        if (Object.keys(nextOc).length === 0) {
+          delete converted.output_config;
+        } else {
+          converted.output_config = nextOc;
+        }
       }
       return converted;
     }

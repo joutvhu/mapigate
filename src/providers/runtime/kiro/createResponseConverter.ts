@@ -1,6 +1,7 @@
 import { buildKiroServiceEndpoint } from "./models.js";
 import { KIRO_DEFAULT_REGION } from "./constants.js";
 import { extractPlainTextContent } from "../../../shared/utils/extractText.js";
+import { resolveTargetEffortFromContext } from "../../../core/thinking/effortResolver.js";
 
 export type KiroCreateResponseMode = "auto" | "always" | "off";
 
@@ -231,7 +232,10 @@ export function buildKiroCreateResponseUrl(region?: string): string {
   return `${buildKiroServiceEndpoint("runtime", (region || "").trim() || KIRO_DEFAULT_REGION)}/v1/responses`;
 }
 
-function buildKiroReasoningField(body: any): Record<string, any> | undefined {
+function buildKiroReasoningField(
+  body: any,
+  resolvedEffort?: string | null
+): Record<string, any> | undefined {
   const rawReasoning =
     body?.reasoning && typeof body.reasoning === "object" && !Array.isArray(body.reasoning)
       ? body.reasoning
@@ -240,22 +244,13 @@ function buildKiroReasoningField(body: any): Record<string, any> | undefined {
     body?.thinking && typeof body.thinking === "object" && !Array.isArray(body.thinking)
       ? body.thinking
       : undefined;
-  const outputConfigObj =
-    body?.output_config && typeof body.output_config === "object" && !Array.isArray(body.output_config)
-      ? body.output_config
-      : undefined;
 
   const type =
     (typeof rawReasoning?.type === "string" && rawReasoning.type.trim()) ||
     (typeof thinkingObj?.type === "string" && thinkingObj.type.trim()) ||
     undefined;
 
-  let effort =
-    (typeof rawReasoning?.effort === "string" && rawReasoning.effort.trim()) ||
-    (typeof outputConfigObj?.effort === "string" && outputConfigObj.effort.trim()) ||
-    (typeof body?.reasoning_effort === "string" && body.reasoning_effort.trim()) ||
-    undefined;
-
+  let effort: string | undefined = typeof resolvedEffort === "string" ? resolvedEffort : undefined;
   if (type === "disabled" && (effort === "xhigh" || effort === "max")) {
     effort = "high";
   }
@@ -268,9 +263,14 @@ function buildKiroReasoningField(body: any): Record<string, any> | undefined {
   const merged: Record<string, any> = {
     ...(rawReasoning || {}),
     ...(type ? { type } : {}),
-    ...(effort ? { effort } : {}),
     ...(summary ? { summary } : {}),
   };
+
+  if (resolvedEffort === null || !effort) {
+    delete merged.effort;
+  } else {
+    merged.effort = effort;
+  }
 
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
@@ -279,10 +279,24 @@ export function buildKiroCreateResponsePayload(
   body: any,
   upstreamModel: string,
   isStreaming: boolean,
-  profileArn?: string
+  profileArn?: string,
+  effortContext?: {
+    targetEffort?: string;
+    clientEffort?: string;
+    providerThinkingMode?: string;
+  }
 ): Record<string, any> {
+  const effortRes = resolveTargetEffortFromContext({
+    providerId: "kiro",
+    targetModel: upstreamModel,
+    targetEffort: effortContext?.targetEffort,
+    clientEffort: effortContext?.clientEffort,
+    body,
+    providerThinkingMode: effortContext?.providerThinkingMode,
+  });
+
   const payload: Record<string, any> = {
-    model: upstreamModel,
+    model: effortRes.cleanModel || upstreamModel,
     stream: isStreaming,
   };
   const cleanProfileArn = (profileArn || "").trim();
@@ -390,7 +404,7 @@ export function buildKiroCreateResponsePayload(
   if (body?.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) && Object.keys(body.metadata).length > 0) {
     payload.metadata = body.metadata;
   }
-  const reasoning = buildKiroReasoningField(body);
+  const reasoning = buildKiroReasoningField(body, effortRes.effort);
   if (reasoning) {
     payload.reasoning = reasoning;
   }

@@ -2,6 +2,7 @@ import { BaseProvider } from "../../core/base/baseProvider.js";
 import type { ModelCallResult, ProviderRequestContext, ProviderProbeContext, ProviderProbeResult } from "../../core/types.js";
 import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
 import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor.js";
+import { resolveTargetEffortFromContext } from "../../../core/thinking/effortResolver.js";
 import { executeOllamaNativeChat } from "./nativeChat.js";
 
 export class OllamaProvider extends BaseProvider {
@@ -40,12 +41,27 @@ export class OllamaProvider extends BaseProvider {
   }
 
   public override transformRequestBody(context: ProviderRequestContext): any {
-    if (context.clientFormat === "anthropic") {
-      const converted = AnthropicAdapter.anthropicToOpenAi(context.body);
-      converted.model = context.targetModel;
-      return converted;
+    const baseBody =
+      context.clientFormat === "anthropic"
+        ? AnthropicAdapter.anthropicToOpenAi(context.body)
+        : { ...context.body };
+    const effortRes = resolveTargetEffortFromContext({
+      providerId: context.provider?.id || this.id,
+      targetModel: context.targetModel,
+      targetEffort: context.targetEffort,
+      clientEffort: context.clientEffort,
+      body: baseBody,
+      providerThinkingMode: context.provider?.thinkingMode,
+    });
+    const converted: any = { ...baseBody, model: effortRes.cleanModel || context.targetModel };
+    if (typeof effortRes.effort === "string") {
+      converted.reasoning_effort = effortRes.effort;
+      delete converted.reasoning;
+    } else if (effortRes.effort === null) {
+      delete converted.reasoning_effort;
+      delete converted.reasoning;
     }
-    return { ...context.body, model: context.targetModel };
+    return converted;
   }
 
   public override async probeModels(context: ProviderProbeContext): Promise<ProviderProbeResult | null> {

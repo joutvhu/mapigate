@@ -60,6 +60,9 @@ export class OpenAiCompatibleProvider extends BaseProvider {
     const converted: any = { ...body, model: modelToUse };
     if (typeof effortRes.effort === "string") {
       converted.reasoning_effort = effortRes.effort;
+      if ((context.targetFormat || this.defaultFormat) === "openai") {
+        delete converted.reasoning;
+      }
     } else if (effortRes.effort === null) {
       delete converted.reasoning_effort;
       delete converted.reasoning;

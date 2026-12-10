@@ -78,7 +78,11 @@ export async function executeKiroCreateResponse(
     resolveDefaultProfileArn(psd.authMethod);
 
   const url = buildKiroCreateResponseUrl(region);
-  const payload = buildKiroCreateResponsePayload(body, upstreamModel, isStreaming, effectiveProfileArn);
+  const payload = buildKiroCreateResponsePayload(body, upstreamModel, isStreaming, effectiveProfileArn, {
+    targetEffort: context.targetEffort,
+    clientEffort: context.clientEffort,
+    providerThinkingMode: context.provider?.thinkingMode,
+  });
 
   const provCustomHeaders = (context.provider as any)?.customHeaders || {};
   const customUa = getHeaderValue(provCustomHeaders, "User-Agent");
