@@ -87,12 +87,14 @@ export const PATTERN_CAPABILITIES: Array<{ pattern: string; caps: Partial<ModelC
   { pattern: "*gemini-4*", caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, supportedEfforts: ["low", "medium", "high"], contextWindow: 1048576, maxOutput: 65536 } },
   { pattern: "*gemini-3.8*", caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, supportedEfforts: ["low", "medium", "high"], contextWindow: 1048576, maxOutput: 65536 } },
   { pattern: "*gemini-3.7*", caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, supportedEfforts: ["low", "medium", "high"], contextWindow: 1048576, maxOutput: 65536 } },
+  { pattern: "*gemini-3.6*", caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, supportedEfforts: ["low", "medium", "high"], contextWindow: 1048576, maxOutput: 65536 } },
   { pattern: "*gemini-2.5*", caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-budget", thinkingRange: { min: 0, max: 24576 }, supportedEfforts: ["none", "low", "medium", "high"], contextWindow: 1048576, maxOutput: 65536 } },
   { pattern: "*gemini-2*", caps: { vision: true, audioInput: true, videoInput: true, search: true, contextWindow: 1048576, maxOutput: 65536 } },
   { pattern: "*gemini*", caps: { vision: true, search: true, contextWindow: 1048576 } },
   { pattern: "*gemma*", caps: { vision: true, contextWindow: 128000 } },
 
   // ── OpenAI GPT ──
+  { pattern: "*gpt*image*", caps: { imageOutput: true, tools: false, reasoning: false } },
   { pattern: "*gpt-6.2-sol*", caps: { vision: true, reasoning: true, search: true, thinkingFormat: "openai", supportedEfforts: ["none", "minimal", "low", "medium", "high", "xhigh"], contextWindow: 500000, maxOutput: 128000 } },
   { pattern: "*gpt-6.2-astra*", caps: { vision: true, reasoning: true, search: true, thinkingFormat: "openai", supportedEfforts: ["none", "minimal", "low", "medium", "high", "xhigh"], contextWindow: 272000, maxOutput: 128000 } },
   { pattern: "*gpt-6.1-terra*", caps: { vision: true, reasoning: true, search: true, thinkingFormat: "openai", supportedEfforts: ["none", "minimal", "low", "medium", "high", "xhigh"], contextWindow: 500000, maxOutput: 128000 } },

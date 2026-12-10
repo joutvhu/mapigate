@@ -45,6 +45,7 @@ export const metadata: ProviderRegistryItem = {
         "reasoning": true,
         "search": true,
         "thinkingFormat": "claude-adaptive",
+        "supportedEfforts": ["low", "medium", "high", "xhigh", "max"],
         "contextWindow": 1000000,
         "maxOutput": 128000
       }
@@ -58,6 +59,7 @@ export const metadata: ProviderRegistryItem = {
         "reasoning": true,
         "search": true,
         "thinkingFormat": "claude-adaptive",
+        "supportedEfforts": ["low", "medium", "high", "xhigh", "max"],
         "contextWindow": 1000000,
         "maxOutput": 128000
       }

@@ -35,7 +35,6 @@ export const metadata: ProviderRegistryItem = {
   "thinkingMode": "auto",
   "thinkingOptions": [
     "auto",
-    "none",
     "low",
     "medium",
     "high",

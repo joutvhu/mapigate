@@ -162,7 +162,7 @@ export class ProviderRepository {
       models,
       defaultHeaders: reg?.defaultHeaders || {},
       catalogModels: reg?.models || [],
-      thinkingOptions: reg?.thinkingOptions || ["auto", "none", "low", "medium", "high"],
+      thinkingOptions: reg?.thinkingOptions ? [...reg.thinkingOptions] : [],
       regions: reg?.regions,
       defaultRegion: reg?.defaultRegion,
       supportedFormats: reg?.supportedFormats,

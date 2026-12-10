@@ -148,6 +148,25 @@ export function resolveEffectiveEffort(options: {
   return undefined;
 }
 
+function collectVariantSuffixes(baseModel: string, availableModels: string[]): Map<string, string> {
+  const clean = baseModel.trim();
+  const prefixLower = `${clean.toLowerCase()}-`;
+  const suffixMap = new Map<string, string>();
+
+  for (const cand of availableModels) {
+    const cTrim = cand.trim();
+    if (!cTrim.toLowerCase().startsWith(prefixLower)) continue;
+    const rawSuffix = cTrim.slice(prefixLower.length);
+    if (!rawSuffix) continue;
+    const match = cTrim.match(VARIANT_EFFORT_SUFFIX_RE);
+    if (match && match[1].toLowerCase() === clean.toLowerCase()) {
+      suffixMap.set(rawSuffix.toLowerCase(), cTrim);
+    }
+  }
+
+  return suffixMap;
+}
+
 /**
  * Resolves the list of effort values supported by a specific `(providerId, modelId)` pair.
  * Returns `undefined` when neither model nor provider declares a fixed set (passthrough).
@@ -158,11 +177,36 @@ export function getSupportedEffortsForTarget(
   caps: ModelCapabilities,
   regProv?: ProviderRegistryItem
 ): string[] | undefined {
+  if (caps?.imageOutput === true || caps?.thinkingFormat === "claude-budget") {
+    return undefined;
+  }
+
+  const resolvedReg = regProv || (providerId ? getRegistryProvider(providerId) : undefined);
+
+  if (providerId === "antigravity" || resolvedReg?.id === "antigravity" || resolvedReg?.format === "antigravity") {
+    const cleanModel = (modelId.includes("/") ? modelId.split("/").pop()! : modelId).trim();
+    if (!cleanModel || isFixedVariantModel(cleanModel, [])) {
+      return undefined;
+    }
+    const modelIds = (resolvedReg?.models || []).map((m) => m.id).filter(Boolean);
+    if (modelIds.length === 0) {
+      return undefined;
+    }
+    const suffixMap = collectVariantSuffixes(cleanModel, modelIds);
+    const suffixes = Array.from(suffixMap.keys())
+      .filter((s) => s !== "thinking")
+      .sort((a, b) => (getEffortScore(a) ?? 0.5) - (getEffortScore(b) ?? 0.5));
+    return suffixes.length > 1 ? suffixes : undefined;
+  }
+
+  if (caps?.reasoning === false) {
+    return undefined;
+  }
+
   if (Array.isArray(caps?.supportedEfforts) && caps.supportedEfforts.length > 0) {
     return caps.supportedEfforts;
   }
 
-  const resolvedReg = regProv || (providerId ? getRegistryProvider(providerId) : undefined);
   if (resolvedReg?.models) {
     const cleanModel = modelId.includes("/") ? modelId.split("/").pop()! : modelId;
     const match = resolvedReg.models.find(
@@ -285,19 +329,7 @@ export function resolveVariantModelForEffort(
     return { model: clean, isFixedVariant: false, matchedVariant: false };
   }
 
-  const prefixLower = `${clean.toLowerCase()}-`;
-  const suffixMap = new Map<string, string>();
-
-  for (const cand of availableModels) {
-    const cTrim = cand.trim();
-    if (!cTrim.toLowerCase().startsWith(prefixLower)) continue;
-    const rawSuffix = cTrim.slice(prefixLower.length);
-    if (!rawSuffix) continue;
-    const match = cTrim.match(VARIANT_EFFORT_SUFFIX_RE);
-    if (match && match[1].toLowerCase() === clean.toLowerCase()) {
-      suffixMap.set(rawSuffix.toLowerCase(), cTrim);
-    }
-  }
+  const suffixMap = collectVariantSuffixes(clean, availableModels);
 
   if (suffixMap.size === 0) {
     return { model: clean, isFixedVariant: false, matchedVariant: false };
@@ -346,12 +378,13 @@ export function resolveTargetEffortFromContext(options: {
   const stripped = stripModelEffortSuffix(options.targetModel);
   const cleanModel = stripped.model || options.targetModel;
   const effectiveTargetEffort = options.targetEffort || stripped.effort;
+  const hasFixedVariant = options.hasFixedVariant ?? isFixedVariantModel(cleanModel, []);
   const requested = resolveEffectiveEffort({
     targetEffort: effectiveTargetEffort,
     clientEffort: options.clientEffort,
     body: options.body,
     providerThinkingMode: options.providerThinkingMode,
-    hasFixedVariant: options.hasFixedVariant,
+    hasFixedVariant,
   });
 
   const caps = getCapabilitiesForModel(options.providerId, cleanModel);

@@ -37,8 +37,7 @@ export const metadata: ProviderRegistryItem = {
     "x-grok-client-identifier": "grok-shell",
     "x-grok-client-version": "1.0.44"
   },
-  thinkingMode: "high",
-  thinkingOptions: ["low", "medium", "high", "xhigh"],
+  thinkingMode: "auto",
   oauth: {
     clientId: "b1a00492-073a-47ea-816f-4c329264a828",
     deviceCodeUrl: "https://auth.x.ai/oauth2/device/code",

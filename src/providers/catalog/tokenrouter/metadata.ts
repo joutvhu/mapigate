@@ -24,16 +24,8 @@ export const metadata: ProviderRegistryItem = {
   "validateUrl": "https://api.tokenrouter.com/v1/models",
   "format": "openai",
   "defaultHeaders": {},
-  "thinkingMode": "high",
-  "thinkingOptions": [
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-  ],
-  "passthroughModels": true
-,
+  "thinkingMode": "auto",
+  "passthroughModels": true,
   models
 };
 

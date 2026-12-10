@@ -72,11 +72,70 @@ export function getCapabilitiesForModel(provider?: string | null, model?: string
   return resolved;
 }
 
+function resolveFallbackCapabilities(
+  cleanProvider: string | null,
+  cleanEffortModel: string,
+  baseModel: string
+): ModelCapabilities {
+  // 2. Provider-specific runtime override
+  if (cleanProvider && PROVIDER_CAPABILITIES[cleanProvider]) {
+    const pCaps = PROVIDER_CAPABILITIES[cleanProvider];
+    if (pCaps[cleanEffortModel]) return { ...DEFAULT_CAPABILITIES, ...pCaps[cleanEffortModel] };
+    if (pCaps[baseModel]) return { ...DEFAULT_CAPABILITIES, ...pCaps[baseModel] };
+  }
+
+  // 3. Canonical exact model match fallback
+  if (MODEL_CAPABILITIES[baseModel]) {
+    return { ...DEFAULT_CAPABILITIES, ...MODEL_CAPABILITIES[baseModel] };
+  }
+  if (MODEL_CAPABILITIES[cleanEffortModel]) {
+    return { ...DEFAULT_CAPABILITIES, ...MODEL_CAPABILITIES[cleanEffortModel] };
+  }
+
+  // 4. Glob Pattern match
+  for (const { pattern, caps } of PATTERN_CAPABILITIES) {
+    if (matchPattern(pattern, baseModel) || matchPattern(pattern, cleanEffortModel)) {
+      return { ...DEFAULT_CAPABILITIES, ...caps };
+    }
+  }
+
+  // 5. Fallback floor
+  return { ...DEFAULT_CAPABILITIES };
+}
+
 function resolveCapabilitiesForModelInternal(provider: string | null | undefined, model: string): ModelCapabilities {
   const cleanEffortModel = model.replace(/\([a-z][a-z0-9_-]*\)$/i, "").trim() || model;
   const baseModel = cleanEffortModel.includes("/") ? cleanEffortModel.split("/").pop()! : cleanEffortModel;
   const inferredProvider = (!provider && cleanEffortModel.includes("/")) ? cleanEffortModel.split("/")[0] : provider;
   const cleanProvider = inferredProvider ? inferredProvider.replace(/\[.*?\]$/, "") : null;
+
+  const mergeStep1WithFallback = (
+    rawCaps: Partial<ModelCapabilities> | string[],
+    normalized: Partial<ModelCapabilities>,
+    step1SupportedEfforts?: string[]
+  ): ModelCapabilities => {
+    const needsFallback =
+      Array.isArray(rawCaps) ||
+      normalized.thinkingFormat === undefined ||
+      normalized.supportedEfforts === undefined ||
+      normalized.contextWindow === undefined ||
+      normalized.maxOutput === undefined;
+
+    const base = needsFallback
+      ? resolveFallbackCapabilities(cleanProvider, cleanEffortModel, baseModel)
+      : DEFAULT_CAPABILITIES;
+
+    const res: ModelCapabilities = { ...base, ...normalized };
+    if (normalized.reasoning === false) {
+      res.thinkingFormat = normalized.thinkingFormat ?? null;
+      res.supportedEfforts = normalized.supportedEfforts;
+    }
+    if (step1SupportedEfforts && !normalized.supportedEfforts) {
+      res.supportedEfforts = step1SupportedEfforts;
+    }
+    if (!res.vision && looksLikeVisionModel(cleanEffortModel)) res.vision = true;
+    return res;
+  };
 
   // 1. Primary Source of Truth: Provider Metadata Registry
   const targetKey = normalizeModelCompareKey(baseModel);
@@ -98,12 +157,7 @@ function resolveCapabilitiesForModelInternal(provider: string | null | undefined
       if (match?.capabilities) {
         const normalized = normalizeModelCapabilities(match.capabilities);
         if (normalized) {
-          const res = { ...DEFAULT_CAPABILITIES, ...normalized };
-          if (registrySupportedEfforts && !res.supportedEfforts) {
-            res.supportedEfforts = registrySupportedEfforts;
-          }
-          if (!res.vision && looksLikeVisionModel(cleanEffortModel)) res.vision = true;
-          return res;
+          return mergeStep1WithFallback(match.capabilities, normalized, registrySupportedEfforts);
         }
       }
     }
@@ -122,58 +176,28 @@ function resolveCapabilitiesForModelInternal(provider: string | null | undefined
       if (match?.capabilities) {
         const normalized = normalizeModelCapabilities(match.capabilities);
         if (normalized) {
-          const res = { ...DEFAULT_CAPABILITIES, ...normalized };
-          if (Array.isArray(match.supportedEfforts) && !res.supportedEfforts) {
-            res.supportedEfforts = match.supportedEfforts;
-          }
-          if (!res.vision && looksLikeVisionModel(cleanEffortModel)) res.vision = true;
-          return res;
+          const matchEfforts =
+            Array.isArray(match.supportedEfforts) && match.supportedEfforts.length > 0
+              ? match.supportedEfforts
+              : undefined;
+          return mergeStep1WithFallback(match.capabilities, normalized, matchEfforts);
         }
       }
     }
   }
 
-  const withRegistryEfforts = (res: ModelCapabilities): ModelCapabilities =>
-    registrySupportedEfforts
-      ? { ...res, supportedEfforts: registrySupportedEfforts }
-      : res;
-
-  // 2. Provider-specific runtime override
-  if (cleanProvider && PROVIDER_CAPABILITIES[cleanProvider]) {
-    const pCaps = PROVIDER_CAPABILITIES[cleanProvider];
-    if (pCaps[cleanEffortModel]) return withRegistryEfforts({ ...DEFAULT_CAPABILITIES, ...pCaps[cleanEffortModel] });
-    if (pCaps[baseModel]) return withRegistryEfforts({ ...DEFAULT_CAPABILITIES, ...pCaps[baseModel] });
-  }
-
-  // 3. Canonical exact model match fallback
-  if (MODEL_CAPABILITIES[baseModel]) {
-    const res = { ...DEFAULT_CAPABILITIES, ...MODEL_CAPABILITIES[baseModel] };
-    if (!res.vision && looksLikeVisionModel(cleanEffortModel)) res.vision = true;
-    return withRegistryEfforts(res);
-  }
-  if (MODEL_CAPABILITIES[cleanEffortModel]) {
-    const res = { ...DEFAULT_CAPABILITIES, ...MODEL_CAPABILITIES[cleanEffortModel] };
-    if (!res.vision && looksLikeVisionModel(cleanEffortModel)) res.vision = true;
-    return withRegistryEfforts(res);
-  }
-
-  // 4. Glob Pattern match
-  for (const { pattern, caps } of PATTERN_CAPABILITIES) {
-    if (matchPattern(pattern, baseModel) || matchPattern(pattern, cleanEffortModel)) {
-      const res = { ...DEFAULT_CAPABILITIES, ...caps };
-      if (!res.vision && looksLikeVisionModel(cleanEffortModel)) res.vision = true;
-      return withRegistryEfforts(res);
-    }
-  }
-
-  // 5. Fallback floor + name heuristic
-  const res = { ...DEFAULT_CAPABILITIES };
+  const fallback = resolveFallbackCapabilities(cleanProvider, cleanEffortModel, baseModel);
   if (registrySupportedEfforts) {
-    res.reasoning = true;
-    res.supportedEfforts = registrySupportedEfforts;
+    if (!fallback.reasoning && fallback === undefined) {
+      // unreachable, keep parity with previous behavior
+    }
+    if (fallback.thinkingFormat === null && !fallback.reasoning) {
+      fallback.reasoning = true;
+    }
+    fallback.supportedEfforts = registrySupportedEfforts;
   }
-  if (!res.vision && looksLikeVisionModel(cleanEffortModel)) res.vision = true;
-  return res;
+  if (!fallback.vision && looksLikeVisionModel(cleanEffortModel)) fallback.vision = true;
+  return fallback;
 }
 
 /**

@@ -24,15 +24,6 @@ export const metadata: ProviderRegistryItem = {
   "format": "openai",
   "defaultHeaders": {},
   "thinkingMode": "auto",
-  "thinkingOptions": [
-    "auto",
-    "none",
-    "low",
-    "medium",
-    "high",
-    "xhigh"
-  ]
-,
   models
 };
 
