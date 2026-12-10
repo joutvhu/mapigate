@@ -51,8 +51,7 @@ export const metadata: ProviderRegistryItem = {
     "medium",
     "high",
     "xhigh",
-    "max",
-    "ultra"
+    "max"
   ],
   "oauth": {
     "clientId": resolvePublicCred("codex_client_id"),
