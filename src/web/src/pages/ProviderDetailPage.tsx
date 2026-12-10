@@ -44,7 +44,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
   const [detailsLoaded, setDetailsLoaded] = useState<boolean>(false);
   const [thinkingMode, setThinkingMode] = useState(registryItem?.thinkingMode || "auto");
   const [thinkingOptions, setThinkingOptions] = useState<string[]>(
-    registryItem?.thinkingOptions || ["auto", "none", "low", "medium", "high"]
+    registryItem?.thinkingOptions || []
   );
   const [providerFormat, setProviderFormat] = useState<string>(
     provider.format || registryItem?.format || "openai"
@@ -152,9 +152,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
         if (data.baseUrl) setBaseUrlOverride(data.baseUrl);
         if (data.proxyUrl) setProxyUrl(data.proxyUrl);
         if (data.thinkingMode) setThinkingMode(data.thinkingMode);
-        if (Array.isArray(data.thinkingOptions) && data.thinkingOptions.length > 0) {
-          setThinkingOptions(data.thinkingOptions);
-        }
+        setThinkingOptions(Array.isArray(data.thinkingOptions) ? data.thinkingOptions : []);
         if (data.strategy !== undefined) {
           setProviderStrategy(data.strategy || null);
         }
@@ -1335,16 +1333,27 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
             <span className="text-xs text-slate-500 font-mono">({models.length} active)</span>
             <div className="flex items-center gap-1.5 text-xs text-slate-400 ml-2">
               <span>Thinking / Reasoning:</span>
-              <Select
-                value={thinkingMode}
-                onChange={setThinkingMode}
-                options={thinkingOptions.map((opt) => ({
-                  value: opt,
-                  label: opt.toUpperCase(),
-                }))}
-                className="w-32"
-                triggerClassName="font-mono text-xs"
-              />
+              {thinkingOptions.length > 0 || thinkingMode !== "auto" ? (
+                <Select
+                  value={thinkingMode}
+                  onChange={setThinkingMode}
+                  options={(thinkingOptions.length > 0
+                    ? thinkingOptions.includes(thinkingMode)
+                      ? thinkingOptions
+                      : [...thinkingOptions, thinkingMode]
+                    : ["auto", thinkingMode]
+                  ).map((opt) => ({
+                    value: opt,
+                    label: opt.toUpperCase(),
+                  }))}
+                  className="w-32"
+                  triggerClassName="font-mono text-xs"
+                />
+              ) : (
+                <span className="px-2 py-1 rounded-lg bg-[#0A0D14] border border-[#1E293B] text-[11px] font-mono text-slate-400">
+                  Model-defined
+                </span>
+              )}
             </div>
           </div>
 

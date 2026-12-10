@@ -1103,7 +1103,7 @@ export const CliToolsTab: React.FC = () => {
                   onChange={setSimEffort}
                   options={[
                     { value: "", label: "Auto (No client effort)" },
-                    ...["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map((eff) => ({
+                    ...["none", "minimal", "low", "medium", "high", "xhigh", "max"].map((eff) => ({
                       value: eff,
                       label: eff,
                     })),

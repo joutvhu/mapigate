@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { ModelAutocompleteInput } from "../ModelAutocompleteInput.js";
+import { resolveSupportedEffortsForValue } from "../EffortSelector.js";
 import { EffortRulesEditor, type EffortRuleRow } from "./EffortRulesEditor.js";
 import type { SaveMappingOptions, ToolMappingItem } from "./types.js";
 
@@ -44,6 +45,9 @@ export const MappingRow: React.FC<MappingRowProps> = ({
 
   const isEnabled = m.isEnabled !== false;
   const effortEntries = Object.entries(m.effortTargets || {});
+  const supportedEfforts = m.targetModel
+    ? resolveSupportedEffortsForValue(m.targetModel)
+    : undefined;
 
   useEffect(() => {
     if (effortPanelOpen) {
@@ -254,6 +258,7 @@ export const MappingRow: React.FC<MappingRowProps> = ({
             <EffortRulesEditor
               modelLabel={m.sourceModel}
               defaultTarget={m.targetModel || ""}
+              supportedEfforts={supportedEfforts}
               effortRows={effortRows}
               onChange={setEffortRows}
               footer={

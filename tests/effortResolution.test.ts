@@ -112,7 +112,7 @@ test("resolveEffortForTarget supports model/provider-driven sets and fail-open p
   );
 });
 
-test("Provider transformers handle Codex ultra/max, Claude output_config, OpenAI non-reasoning strip, and Gemini clamping", () => {
+test("Provider transformers handle Codex ultra->max clamp, Claude output_config, OpenAI non-reasoning strip, and Gemini clamping", () => {
   const codex = new CodexProvider();
   const codexUltra = codex.transformRequestBody(
     makeCtx({
@@ -122,7 +122,7 @@ test("Provider transformers handle Codex ultra/max, Claude output_config, OpenAI
     })
   );
   assert.equal(codexUltra.model, "gpt-6.2-sol");
-  assert.deepEqual(codexUltra.reasoning, { effort: "ultra", summary: "auto" });
+  assert.deepEqual(codexUltra.reasoning, { effort: "max", summary: "auto" });
 
   // Model capped at max (gpt-reserve) clamps ultra -> max
   const codexReserve = codex.transformRequestBody(
@@ -309,7 +309,7 @@ test("modelDictionary and payloadExtractor handle ultra/max/disabled display tag
   const codexCaps = getCapabilitiesForModel("codex", "gpt-6.2-sol");
   assert.deepEqual(
     getSupportedEffortsForTarget("codex", "gpt-6.2-sol", codexCaps),
-    ["low", "medium", "high", "xhigh", "max", "ultra"]
+    ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
   );
   const gpt4oCaps = getCapabilitiesForModel("openai", "gpt-4o");
   assert.equal(gpt4oCaps.reasoning, false);

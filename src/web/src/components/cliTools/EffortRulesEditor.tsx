@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { ModelAutocompleteInput } from "../ModelAutocompleteInput.js";
 
-const QUICK_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
+const FALLBACK_QUICK_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 export interface EffortRuleRow {
   effort: string;
@@ -11,6 +11,7 @@ export interface EffortRuleRow {
 export interface EffortRulesEditorProps {
   modelLabel?: string;
   defaultTarget?: string;
+  supportedEfforts?: string[];
   effortRows: EffortRuleRow[];
   onChange: (rows: EffortRuleRow[]) => void;
   footer?: React.ReactNode;
@@ -19,12 +20,15 @@ export interface EffortRulesEditorProps {
 export const EffortRulesEditor: React.FC<EffortRulesEditorProps> = ({
   modelLabel,
   defaultTarget = "",
+  supportedEfforts,
   effortRows,
   onChange,
   footer,
 }) => {
   const [customEffort, setCustomEffort] = useState("");
   const usedEfforts = new Set(effortRows.map((r) => r.effort.toLowerCase()));
+  const quickEfforts =
+    supportedEfforts && supportedEfforts.length > 0 ? supportedEfforts : FALLBACK_QUICK_EFFORTS;
 
   const addEffortRow = (eff: string) => {
     const clean = eff.trim().toLowerCase();
@@ -48,7 +52,7 @@ export const EffortRulesEditor: React.FC<EffortRulesEditorProps> = ({
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          {QUICK_EFFORTS.map((eff) => (
+          {quickEfforts.map((eff) => (
             <button
               key={eff}
               type="button"
@@ -65,7 +69,7 @@ export const EffortRulesEditor: React.FC<EffortRulesEditorProps> = ({
       {effortRows.length === 0 ? (
         <p className="text-[11px] text-slate-500">
           Pick an effort level above (e.g. <code className="text-slate-300">+ low</code>,{" "}
-          <code className="text-slate-300">+ ultra</code>) or enter a custom one below.
+          <code className="text-slate-300">+ high</code>) or enter a custom one below.
         </p>
       ) : (
         <div className="space-y-2">

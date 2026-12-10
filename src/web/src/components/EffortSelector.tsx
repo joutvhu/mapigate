@@ -61,7 +61,12 @@ export function joinModelEffort(baseValue: string, effort?: string): string {
 
 export function resolveSupportedEffortsForValue(
   modelStr: string,
-  availableModels?: Array<{ value: string; isCombo?: boolean; supportedEfforts?: string[] }>
+  availableModels?: Array<{
+    value: string;
+    isCombo?: boolean;
+    supportedEfforts?: string[];
+    caps?: { reasoning?: boolean };
+  }>
 ): string[] | undefined {
   const { baseValue } = splitModelEffort(modelStr);
   if (!baseValue) return undefined;
@@ -71,9 +76,11 @@ export function resolveSupportedEffortsForValue(
     const matched = availableModels.find((m) => m.value.toLowerCase() === lower);
     if (matched) {
       if (matched.isCombo) return undefined;
+      if (matched.caps && !matched.caps.reasoning) return undefined;
       if (Array.isArray(matched.supportedEfforts) && matched.supportedEfforts.length > 0) {
         return matched.supportedEfforts;
       }
+      return undefined;
     }
   }
 

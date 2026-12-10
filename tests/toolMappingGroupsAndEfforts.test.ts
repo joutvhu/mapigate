@@ -195,7 +195,7 @@ test("simulateModelRoute resolves effort-specific targets and reports resolved e
   assert.equal(simUltra.matchedEffort, "ultra");
   assert.equal(simUltra.isCombo, true);
   assert.equal(simUltra.comboName, "flagship-ultra");
-  assert.equal(simUltra.comboCandidatesStatus?.[0]?.resolvedEffort, "ultra");
+  assert.equal(simUltra.comboCandidatesStatus?.[0]?.resolvedEffort, "max");
   assert.equal(simUltra.comboCandidatesStatus?.[1]?.resolvedEffort, "max");
 });
 
