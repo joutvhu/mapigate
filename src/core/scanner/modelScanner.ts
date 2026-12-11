@@ -333,12 +333,17 @@ export async function scanProviderModels(options: ScanModelsOptions): Promise<Sc
       };
     }
 
+    const fallbackEmptyMessage =
+      scannedAccounts.length > 0 && failedAccounts.length === 0
+        ? "Connected to provider, but no available models were returned for the configured account(s)."
+        : "Could not discover models from any candidate endpoints.";
+
     return {
       success: false,
       models: [],
       count: 0,
       failedAccounts: failedAccounts.length > 0 ? failedAccounts : undefined,
-      error: failedAccounts[0]?.error || "Could not discover models from any candidate endpoints.",
+      error: failedAccounts[0]?.error || fallbackEmptyMessage,
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);

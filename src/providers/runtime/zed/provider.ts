@@ -9,7 +9,7 @@ import type {
 } from "../../core/types.js";
 import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
 import { metadata } from "./metadata.js";
-import { getZedUsage } from "./quota.js";
+import { getZedUsage, formatZedPlanLabel } from "./quota.js";
 import { getModelsForZedPlan } from "./models.js";
 import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
 import {
@@ -37,6 +37,21 @@ function normalizeZedProvider(model: string): string {
   return "open_ai";
 }
 
+function extractZedErrorMessage(rawText: string): string {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (typeof parsed?.message === "string" && parsed.message.trim()) {
+      return parsed.message.trim();
+    }
+    if (typeof parsed?.error === "string" && parsed.error.trim()) {
+      return parsed.error.trim();
+    }
+  } catch {}
+  return trimmed.slice(0, 160);
+}
+
 async function fetchZedLlmToken(credentials: { accessToken: string; userId: string; systemId?: string; organizationId?: string }): Promise<string> {
   const cacheKey = `${credentials.userId}:${credentials.organizationId || "default"}`;
   const cached = llmTokenCache.get(cacheKey);
@@ -58,8 +73,16 @@ async function fetchZedLlmToken(credentials: { accessToken: string; userId: stri
   });
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Zed LLM token exchange failed (${res.status}): ${errText}`);
+    const errText = await res.text().catch(() => "");
+    const detail = extractZedErrorMessage(errText);
+    const err = new Error(
+      detail
+        ? `Zed LLM token exchange failed (${res.status}): ${detail}`
+        : `Zed LLM token exchange failed (${res.status})`
+    ) as Error & { status?: number; detail?: string };
+    err.status = res.status;
+    err.detail = detail || undefined;
+    throw err;
   }
 
   const data: any = await res.json();
@@ -123,13 +146,25 @@ export class ZedProvider extends OpenAiCompatibleProvider {
         };
       }
 
+      const meData: any = await res.json().catch(() => ({}));
+      const orgId =
+        psd.organizationId ||
+        meData?.default_organization_id ||
+        meData?.organizations?.find((o: any) => o?.is_personal)?.id ||
+        meData?.organizations?.[0]?.id;
+      const orgPlan =
+        (orgId && meData?.plans_by_organization?.[orgId]) ||
+        meData?.plan?.plan_v3 ||
+        meData?.plan?.plan;
+
       // Query dynamic models from Zed Cloud using LLM token (same mechanism as Zed editor)
+      let llmTokenError: { status?: number; detail?: string } | null = null;
       try {
         const llmToken = await fetchZedLlmToken({
           userId,
           accessToken: token,
           systemId: psd.systemId,
-          organizationId: psd.organizationId,
+          organizationId: orgId,
         });
 
         const modelsRes = await fetch("https://cloud.zed.dev/models", {
@@ -156,14 +191,35 @@ export class ZedProvider extends OpenAiCompatibleProvider {
               count: dynamicModels.length,
             };
           }
+        } else {
+          const errText = await modelsRes.text().catch(() => "");
+          llmTokenError = {
+            status: modelsRes.status,
+            detail: extractZedErrorMessage(errText) || `HTTP ${modelsRes.status}`,
+          };
         }
-      } catch {}
+      } catch (err: any) {
+        llmTokenError = {
+          status: typeof err?.status === "number" ? err.status : undefined,
+          detail: typeof err?.detail === "string" ? err.detail : err?.message || String(err),
+        };
+      }
 
       // Fallback: If /models query fails or returns empty, use plan-aware model resolution
-      const data: any = await res.json().catch(() => ({}));
-      const orgId = psd.organizationId || data?.default_organization_id;
-      const orgPlan = (orgId && data?.plans_by_organization?.[orgId]) || data?.plan?.plan_v3 || data?.plan?.plan;
       const availableModels = getModelsForZedPlan(orgPlan);
+      if (
+        availableModels.length === 0 ||
+        llmTokenError?.status === 402 ||
+        llmTokenError?.status === 403
+      ) {
+        const planLabel = formatZedPlanLabel(orgPlan);
+        const rawDetail = llmTokenError?.detail ? llmTokenError.detail.replace(/\.+$/, "") : "";
+        const detail = rawDetail ? `: ${rawDetail}` : "";
+        return {
+          success: false,
+          error: `Zed account authenticated (${planLabel}), but no hosted models are available${detail}.`,
+        };
+      }
 
       return {
         success: true,

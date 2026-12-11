@@ -689,4 +689,43 @@ describe("Model Scanner - Network Probing & Error Handling", () => {
       await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
     }
   });
+
+  it("reports connected-with-zero-models message instead of candidate endpoint error when probe succeeds with empty models", async () => {
+    const providerId = `empty-models-prov-${Date.now()}`;
+    ProviderRepository.saveProvider({
+      id: providerId,
+      name: "Empty Models Provider",
+      baseUrl: "https://example.invalid/v1",
+      format: "openai",
+      isActive: true,
+      priority: 1,
+      models: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    ProviderRepository.addAccount({
+      id: `acc-empty-${Date.now()}`,
+      providerId,
+      name: "Empty Account",
+      rawApiKey: "sk-empty-test",
+    });
+
+    const { ProviderRegistry } = await import("../src/providers/core/registry.js");
+    const { OpenAiCompatibleProvider } = await import("../src/providers/core/base/openAiProvider.js");
+    class EmptyProbeProvider extends OpenAiCompatibleProvider {
+      public override async probeModels() {
+        return { success: true, endpointUrl: "https://example.invalid/v1/models", models: [], count: 0 };
+      }
+    }
+    ProviderRegistry.register(new EmptyProbeProvider({ id: providerId, name: "Empty Models Provider", format: "openai" }));
+
+    try {
+      const result = await scanProviderModels({ providerId });
+      assert.equal(result.success, false);
+      assert.match(result.error || "", /no available models were returned/i);
+    } finally {
+      ProviderRegistry.unregister(providerId);
+      ProviderRepository.deleteProvider(providerId);
+    }
+  });
 });

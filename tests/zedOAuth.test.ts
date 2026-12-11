@@ -313,6 +313,55 @@ test("Zed quota - getZedUsage resolves organization-specific plan and quotas", a
   }
 });
 
+test("ZedProvider - probeModels returns clear subscription error for zed_free / HTTP 402", async () => {
+  const { ZedProvider } = await import("../src/providers/runtime/zed/provider.js");
+  const provider = new ZedProvider();
+
+  const origFetch = globalThis.fetch;
+  let sentOrgId = "";
+  try {
+    globalThis.fetch = async (input: any, init?: any) => {
+      const url = String(input);
+      if (url.includes("/client/users/me")) {
+        return new Response(
+          JSON.stringify({
+            user: { id: 123, name: "Free User" },
+            organizations: [{ id: "org_free", name: "Personal", is_personal: true }],
+            default_organization_id: "org_free",
+            plans_by_organization: { org_free: "zed_free" },
+            plan: { plan_v3: "zed_free" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/client/llm_tokens")) {
+        const body = JSON.parse(String(init?.body || "{}"));
+        sentOrgId = body.organization_id || "";
+        return new Response(
+          JSON.stringify({ message: "User does not have an active subscription." }),
+          { status: 402, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const res = await provider.probeModels({
+      apiKey: '{"version":2,"id":"client_token_1","token":"secret"}',
+      providerSpecificData: {
+        userId: "123",
+      },
+    } as any);
+
+    assert.equal(sentOrgId, "org_free");
+    assert.equal(res?.success, false);
+    assert.equal(res?.authError, undefined);
+    assert.ok(res?.error?.includes("Zed Free"));
+    assert.ok(res?.error?.includes("User does not have an active subscription."));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 
 
 
