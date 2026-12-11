@@ -7,7 +7,7 @@ import { SettingsRepository } from "../../storage/repositories/settingsRepo.js";
 import { ToolMappingRepository } from "../../storage/repositories/toolMappingRepo.js";
 import { PROVIDER_REGISTRY, getRegistryProvider } from "../../shared/constants/providerRegistry.js";
 import { getCapabilitiesForModel, aggregateComboCapabilities } from "../../core/capabilities/index.js";
-import { getSupportedEffortsForTarget, isFixedVariantModel } from "../../core/thinking/effortResolver.js";
+import { getSupportedEffortsForTarget, isRegistryFixedVariantModel } from "../../core/thinking/effortResolver.js";
 import crypto from "node:crypto";
 
 export const modelRouter = Router();
@@ -321,7 +321,7 @@ modelRouter.get("/available", (req, res) => {
 
         const modelCaps = getCapabilitiesForModel(p.id, modelId);
         const supportedEfforts =
-          modelCaps.reasoning && !isFixedVariantModel(modelId, [])
+          modelCaps.reasoning && !isRegistryFixedVariantModel(modelId, reg)
             ? getSupportedEffortsForTarget(p.id, modelId, modelCaps, reg)
             : undefined;
         availableModels.push({
@@ -418,7 +418,7 @@ modelRouter.get("/available", (req, res) => {
             : (hasCap("audio") || modelCaps.audioInput || modelCaps.audioOutput)
         );
         const supportedEfforts =
-          reasoning && !isFixedVariantModel(model.id, [])
+          reasoning && !isRegistryFixedVariantModel(model.id, provider)
             ? getSupportedEffortsForTarget(provider.id, model.id, modelCaps, provider)
             : undefined;
 

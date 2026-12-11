@@ -8,6 +8,7 @@ import { getDatabase } from "../src/storage/database.js";
 import { getCapabilitiesForModel } from "../src/core/capabilities/index.js";
 import {
   getSupportedEffortsForTarget,
+  isRegistryFixedVariantModel,
   resolveTargetEffortFromContext,
 } from "../src/core/thinking/effortResolver.js";
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
@@ -66,6 +67,12 @@ const ISOLATED_PROVIDERS = [
   "tokenrouter",
   "grok-cli",
   "deepseek",
+  "opencode-zen",
+  "opencode-go",
+  "bluesminds",
+  "alicode",
+  "iflow",
+  "devin",
 ];
 
 let savedProviderRows: any[] = [];
@@ -463,4 +470,85 @@ test("(d) Request-path enforcement across opencode-go, kiro, azure, ollama, Open
   assert.ok(correction);
   assert.equal(correction.step, "reasoning");
   assert.equal("reasoning" in correction.body, false);
+});
+
+test("(e) Canonical -max and -thinking models are not misclassified as fixed variants", async () => {
+  // 1. Non-variant -max and -thinking models must NOT be suppressed as fixed variants
+  assert.equal(isRegistryFixedVariantModel("gpt-5.1-codex-max", "opencode-zen"), false);
+  assert.equal(isRegistryFixedVariantModel("qwen3.8-max", "opencode-go"), false);
+  assert.equal(isRegistryFixedVariantModel("qwen3.7-max", "alicode"), false);
+  assert.equal(isRegistryFixedVariantModel("qwen3-max", "iflow"), false);
+  assert.equal(isRegistryFixedVariantModel("kimi-k2-thinking", "bluesminds"), false);
+
+  // opencode-zen/gpt-5.1-codex-max clamps client "ultra" -> "xhigh" and preserves explicit "(low)"
+  const codexMaxUltra = resolveTargetEffortFromContext({
+    providerId: "opencode-zen",
+    targetModel: "gpt-5.1-codex-max",
+    body: { reasoning: { effort: "ultra" } },
+  });
+  assert.equal(codexMaxUltra.cleanModel, "gpt-5.1-codex-max");
+  assert.equal(codexMaxUltra.effort, "xhigh");
+
+  const codexMaxExplicit = resolveTargetEffortFromContext({
+    providerId: "opencode-zen",
+    targetModel: "gpt-5.1-codex-max(low)",
+  });
+  assert.equal(codexMaxExplicit.cleanModel, "gpt-5.1-codex-max");
+  assert.equal(codexMaxExplicit.effort, "low");
+
+  // opencode-go/qwen3.8-max honors explicit "(low)" suffix and client effort
+  const qwenMaxExplicit = resolveTargetEffortFromContext({
+    providerId: "opencode-go",
+    targetModel: "qwen3.8-max(low)",
+  });
+  assert.equal(qwenMaxExplicit.cleanModel, "qwen3.8-max");
+  assert.equal(qwenMaxExplicit.effort, "low");
+
+  // bluesminds/kimi-k2-thinking strips disallowed "none" (thinkingCanDisable: false) and honors "(low)"
+  const kimiDisable = resolveTargetEffortFromContext({
+    providerId: "bluesminds",
+    targetModel: "kimi-k2-thinking",
+    body: { reasoning: { effort: "none" } },
+  });
+  assert.equal(kimiDisable.cleanModel, "kimi-k2-thinking");
+  assert.equal(kimiDisable.effort, null);
+
+  const kimiExplicit = resolveTargetEffortFromContext({
+    providerId: "bluesminds",
+    targetModel: "kimi-k2-thinking(low)",
+  });
+  assert.equal(kimiExplicit.cleanModel, "kimi-k2-thinking");
+  assert.equal(kimiExplicit.effort, "low");
+
+  // /api/models/available and EffortSelector expose supportedEfforts for gpt-5.1-codex-max
+  const available = await fetchAvailableModelsFromRoute();
+  const byValue = new Map<string, any>(available.map((m) => [m.value, m]));
+  const apiCodexMax = byValue.get("opencode-zen/gpt-5.1-codex-max");
+  assert.ok(apiCodexMax);
+  assert.deepEqual(apiCodexMax.supportedEfforts, ["none", "minimal", "low", "medium", "high", "xhigh"]);
+  assert.deepEqual(
+    resolveSupportedEffortsForValue("opencode-zen/gpt-5.1-codex-max"),
+    ["none", "minimal", "low", "medium", "high", "xhigh"]
+  );
+
+  // 2. True registry-backed fixed variants (sibling suffixed models or distinct upstreamModelId base) DO suppress overrides
+  assert.equal(isRegistryFixedVariantModel("grok-4.5-low", "grok-cli"), true);
+  assert.equal(isRegistryFixedVariantModel("gemini-4-neon-low", "antigravity"), true);
+  assert.equal(isRegistryFixedVariantModel("deepseek-v4-pro-max", "deepseek"), true);
+  assert.equal(isRegistryFixedVariantModel("gpt-5.5-low", "devin"), true);
+
+  for (const [pid, model] of [
+    ["grok-cli", "grok-4.5-low"],
+    ["antigravity", "gemini-4-neon-low"],
+    ["deepseek", "deepseek-v4-pro-max"],
+    ["devin", "gpt-5.5-low"],
+  ] as const) {
+    const res = resolveTargetEffortFromContext({
+      providerId: pid,
+      targetModel: model,
+      body: { reasoning: { effort: "ultra" } },
+      providerThinkingMode: "high",
+    });
+    assert.equal(res.effort, undefined, `Expected fixed variant ${pid}/${model} to suppress effort overrides`);
+  }
 });

@@ -185,11 +185,8 @@ export function getSupportedEffortsForTarget(
 
   if (providerId === "antigravity" || resolvedReg?.id === "antigravity" || resolvedReg?.format === "antigravity") {
     const cleanModel = (modelId.includes("/") ? modelId.split("/").pop()! : modelId).trim();
-    if (!cleanModel || isFixedVariantModel(cleanModel, [])) {
-      return undefined;
-    }
     const modelIds = (resolvedReg?.models || []).map((m) => m.id).filter(Boolean);
-    if (modelIds.length === 0) {
+    if (!cleanModel || modelIds.length === 0 || isFixedVariantModel(cleanModel, modelIds)) {
       return undefined;
     }
     const suffixMap = collectVariantSuffixes(cleanModel, modelIds);
@@ -313,6 +310,61 @@ export function isFixedVariantModel(modelId: string, availableModels: string[]):
 }
 
 /**
+ * Checks whether a model ID is a registry-backed fixed effort/thinking variant
+ * based on sibling suffixed models sharing the same base or a distinct `upstreamModelId` base
+ * in `regProv.models`. Avoids misclassifying canonical `-max` or `-thinking` model names.
+ */
+export function isRegistryFixedVariantModel(
+  modelId: string,
+  regProvOrProviderId?: ProviderRegistryItem | string
+): boolean {
+  const clean = modelId.trim();
+  const match = clean.match(VARIANT_EFFORT_SUFFIX_RE);
+  if (!match) return false;
+
+  const regProv =
+    typeof regProvOrProviderId === "string"
+      ? getRegistryProvider(regProvOrProviderId)
+      : regProvOrProviderId;
+
+  if (!regProv || !Array.isArray(regProv.models) || regProv.models.length === 0) {
+    return false;
+  }
+
+  const baseLower = match[1].trim().toLowerCase();
+  const suffixLower = match[2].trim().toLowerCase();
+  const cleanLower = clean.toLowerCase();
+
+  const modelEntry = regProv.models.find((m) => m.id?.trim().toLowerCase() === cleanLower);
+  if (modelEntry?.upstreamModelId) {
+    const rawUpstream = modelEntry.upstreamModelId.trim();
+    const rawUpstreamLower = rawUpstream.toLowerCase();
+    const strippedUpstreamBase = stripModelEffortSuffix(rawUpstream).model.trim().toLowerCase();
+    if (
+      rawUpstreamLower !== cleanLower &&
+      (strippedUpstreamBase === baseLower || rawUpstreamLower.endsWith(`(${suffixLower})`))
+    ) {
+      return true;
+    }
+  }
+
+  for (const m of regProv.models) {
+    const mid = m.id?.trim();
+    if (!mid) continue;
+    const sm = mid.match(VARIANT_EFFORT_SUFFIX_RE);
+    if (
+      sm &&
+      sm[1].trim().toLowerCase() === baseLower &&
+      sm[2].trim().toLowerCase() !== suffixLower
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Resolves a base model + effort into a concrete variant ID for suffix-based providers (e.g. Antigravity).
  */
 export function resolveVariantModelForEffort(
@@ -378,7 +430,8 @@ export function resolveTargetEffortFromContext(options: {
   const stripped = stripModelEffortSuffix(options.targetModel);
   const cleanModel = stripped.model || options.targetModel;
   const effectiveTargetEffort = options.targetEffort || stripped.effort;
-  const hasFixedVariant = options.hasFixedVariant ?? isFixedVariantModel(cleanModel, []);
+  const regProv = options.providerId ? getRegistryProvider(options.providerId) : undefined;
+  const hasFixedVariant = options.hasFixedVariant ?? isRegistryFixedVariantModel(cleanModel, regProv);
   const requested = resolveEffectiveEffort({
     targetEffort: effectiveTargetEffort,
     clientEffort: options.clientEffort,
@@ -388,7 +441,6 @@ export function resolveTargetEffortFromContext(options: {
   });
 
   const caps = getCapabilitiesForModel(options.providerId, cleanModel);
-  const regProv = options.providerId ? getRegistryProvider(options.providerId) : undefined;
   const supported = getSupportedEffortsForTarget(options.providerId, cleanModel, caps, regProv);
   const resolved = resolveEffortForTarget(requested, supported, caps);
 

@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { getCapabilitiesForModel } from "../../../core/capabilities/index.js";
-import { getSupportedEffortsForTarget, isFixedVariantModel } from "../../../core/thinking/effortResolver.js";
+import { getSupportedEffortsForTarget, isRegistryFixedVariantModel } from "../../../core/thinking/effortResolver.js";
 
 const EFFORT_SUFFIX_RE = /^(.*?)\(([a-z][a-z0-9_-]*)\)$/i;
 const CONTEXT_MARKER_RE = /\[1m\]$/i;
@@ -93,7 +93,7 @@ export function resolveSupportedEffortsForValue(
   if (providerId === "combo") return undefined;
 
   const modelId = cleanWithoutCtx.slice(slash + 1);
-  if (!modelId || isFixedVariantModel(modelId, [])) return undefined;
+  if (!modelId || isRegistryFixedVariantModel(modelId, providerId)) return undefined;
 
   const caps = getCapabilitiesForModel(providerId, modelId);
   if (!caps.reasoning) return undefined;
