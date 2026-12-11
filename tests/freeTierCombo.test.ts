@@ -48,7 +48,7 @@ test("FreeTier - Provider metadata schema extension is populated correctly", () 
   assert.ok(nvidia.freeTier, "nvidia must have freeTier config");
   assert.equal(nvidia.freeTier.limitType, "credits");
 
-  // 6. Coarena, Iteracompute, Onomeo, Sail
+  // 6. Coarena, Iteracompute, Sail
   const coarena = getRegistryProvider("coarena");
   assert.ok(coarena?.freeTier, "coarena must have freeTier");
   assert.equal(coarena.freeTier.limitType, "credits");
@@ -61,10 +61,6 @@ test("FreeTier - Provider metadata schema extension is populated correctly", () 
   const itera = getRegistryProvider("iteracompute");
   assert.ok(itera?.freeTier, "iteracompute must have freeTier");
   assert.equal(itera.freeTier.limitType, "requests");
-
-  const onomeo = getRegistryProvider("onomeo");
-  assert.ok(onomeo?.freeTier, "onomeo must have freeTier");
-  assert.equal(onomeo.freeTier.limitType, "requests");
 
   const sail = getRegistryProvider("sail");
   assert.ok(sail?.freeTier, "sail must have freeTier");

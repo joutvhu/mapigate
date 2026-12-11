@@ -17,7 +17,6 @@ import Prov_nube from "../../catalog/nube/provider.js";
 import Prov_nvidia from "../../catalog/nvidia/provider.js";
 import Prov_ollama from "../../runtime/ollama/provider.js";
 import Prov_ollama_local from "../../catalog/ollama-local/provider.js";
-import Prov_onomeo from "../../catalog/onomeo/provider.js";
 import Prov_openai from "../../runtime/openai/provider.js";
 import Prov_opencode from "../../runtime/opencode/provider.js";
 import Prov_opencode_go from "../../catalog/opencode-go/provider.js";
@@ -40,6 +39,7 @@ import Prov_sambanova from "../../catalog/sambanova/provider.js";
 import Prov_sarvam from "../../catalog/sarvam/provider.js";
 import Prov_scaleway from "../../catalog/scaleway/provider.js";
 import Prov_sealion from "../../catalog/sealion/provider.js";
+import Prov_sensenova from "../../catalog/sensenova/provider.js";
 
 export function registerRuntimeChunk3(registry: { register(p: any): void }): void {
   registry.register(new Prov_minimax());
@@ -59,7 +59,6 @@ export function registerRuntimeChunk3(registry: { register(p: any): void }): voi
   registry.register(new Prov_nvidia());
   registry.register(new Prov_ollama());
   registry.register(new Prov_ollama_local());
-  registry.register(new Prov_onomeo());
   registry.register(new Prov_openai());
   registry.register(new Prov_opencode());
   registry.register(new Prov_opencode_go());
@@ -82,4 +81,5 @@ export function registerRuntimeChunk3(registry: { register(p: any): void }): voi
   registry.register(new Prov_sarvam());
   registry.register(new Prov_scaleway());
   registry.register(new Prov_sealion());
+  registry.register(new Prov_sensenova());
 }

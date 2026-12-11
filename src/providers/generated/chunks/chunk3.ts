@@ -18,7 +18,6 @@ import { metadata as nube } from "../../catalog/nube/metadata.js";
 import { metadata as nvidia } from "../../catalog/nvidia/metadata.js";
 import { metadata as ollama } from "../../runtime/ollama/metadata.js";
 import { metadata as ollama_local } from "../../catalog/ollama-local/metadata.js";
-import { metadata as onomeo } from "../../catalog/onomeo/metadata.js";
 import { metadata as openai } from "../../runtime/openai/metadata.js";
 import { metadata as opencode } from "../../runtime/opencode/metadata.js";
 import { metadata as opencode_go } from "../../catalog/opencode-go/metadata.js";
@@ -41,6 +40,7 @@ import { metadata as sambanova } from "../../catalog/sambanova/metadata.js";
 import { metadata as sarvam } from "../../catalog/sarvam/metadata.js";
 import { metadata as scaleway } from "../../catalog/scaleway/metadata.js";
 import { metadata as sealion } from "../../catalog/sealion/metadata.js";
+import { metadata as sensenova } from "../../catalog/sensenova/metadata.js";
 
 export const metadataChunk3: Record<string, ProviderRegistryItem> = {
   "minimax": minimax,
@@ -60,7 +60,6 @@ export const metadataChunk3: Record<string, ProviderRegistryItem> = {
   "nvidia": nvidia,
   "ollama": ollama,
   "ollama-local": ollama_local,
-  "onomeo": onomeo,
   "openai": openai,
   "opencode": opencode,
   "opencode-go": opencode_go,
@@ -83,4 +82,5 @@ export const metadataChunk3: Record<string, ProviderRegistryItem> = {
   "sarvam": sarvam,
   "scaleway": scaleway,
   "sealion": sealion,
+  "sensenova": sensenova,
 };
