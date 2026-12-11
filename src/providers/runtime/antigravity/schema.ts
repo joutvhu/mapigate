@@ -228,6 +228,20 @@ export function mapFinishReason(reason?: string | null): string {
   return "stop";
 }
 
+function forEachSubschema(obj: any, visit: (schema: any) => void): void {
+  if (Array.isArray(obj)) {
+    obj.forEach(visit);
+    return;
+  }
+  if (obj.properties && typeof obj.properties === "object" && !Array.isArray(obj.properties)) {
+    Object.values(obj.properties).forEach(visit);
+  }
+  if (obj.items && typeof obj.items === "object") visit(obj.items);
+  for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"]) {
+    if (Array.isArray(obj[key])) obj[key].forEach(visit);
+  }
+}
+
 export function convertConstToEnum(obj: any): void {
   if (!obj || typeof obj !== "object") return;
 
@@ -236,11 +250,7 @@ export function convertConstToEnum(obj: any): void {
     delete obj.const;
   }
 
-  for (const value of Object.values(obj)) {
-    if (value && typeof value === "object") {
-      convertConstToEnum(value);
-    }
-  }
+  forEachSubschema(obj, convertConstToEnum);
 }
 
 export function convertEnumValuesToStrings(obj: any): void {
@@ -254,11 +264,7 @@ export function convertEnumValuesToStrings(obj: any): void {
     }
   }
 
-  for (const value of Object.values(obj)) {
-    if (value && typeof value === "object") {
-      convertEnumValuesToStrings(value);
-    }
-  }
+  forEachSubschema(obj, convertEnumValuesToStrings);
 }
 
 export function mergeAllOf(obj: any): void {
@@ -289,11 +295,7 @@ export function mergeAllOf(obj: any): void {
     if (merged.required) obj.required = [...(obj.required || []), ...merged.required];
   }
 
-  for (const value of Object.values(obj)) {
-    if (value && typeof value === "object") {
-      mergeAllOf(value);
-    }
-  }
+  forEachSubschema(obj, mergeAllOf);
 }
 
 export function convertPrefixItems(obj: any): void {
@@ -310,11 +312,7 @@ export function convertPrefixItems(obj: any): void {
     delete obj.prefixItems;
   }
 
-  for (const value of Object.values(obj)) {
-    if (value && typeof value === "object") {
-      convertPrefixItems(value);
-    }
-  }
+  forEachSubschema(obj, convertPrefixItems);
 }
 
 export function flattenTypeArrays(obj: any): void {
@@ -356,11 +354,7 @@ export function flattenTypeArrays(obj: any): void {
     }
   }
 
-  for (const value of Object.values(obj)) {
-    if (value && typeof value === "object") {
-      flattenTypeArrays(value);
-    }
-  }
+  forEachSubschema(obj, flattenTypeArrays);
 }
 
 function selectBestSchema(items: any[]): number {
@@ -409,11 +403,7 @@ function flattenAnyOfOneOf(obj: any): void {
     }
   }
 
-  for (const v of Object.values(obj)) {
-    if (v && typeof v === "object") {
-      flattenAnyOfOneOf(v);
-    }
-  }
+  forEachSubschema(obj, flattenAnyOfOneOf);
 }
 
 export function removeUnsupportedKeywords(obj: any, keywords: string[]): void {
@@ -427,25 +417,11 @@ export function removeUnsupportedKeywords(obj: any, keywords: string[]): void {
   }
 
   for (const key of Object.keys(obj)) {
-    if (key === "properties" && obj[key] && typeof obj[key] === "object" && !Array.isArray(obj[key])) {
-      for (const propSchema of Object.values(obj[key])) {
-        if (propSchema && typeof propSchema === "object") {
-          removeUnsupportedKeywords(propSchema, keywords);
-        }
-      }
-      continue;
-    }
-
     if (keywords.includes(key) || key.startsWith("x-")) {
       delete obj[key];
-      continue;
-    }
-
-    const value = obj[key];
-    if (value && typeof value === "object") {
-      removeUnsupportedKeywords(value, keywords);
     }
   }
+  forEachSubschema(obj, (child) => removeUnsupportedKeywords(child, keywords));
 }
 
 export const stripUnsupportedConstraints = removeUnsupportedKeywords;
@@ -453,14 +429,7 @@ export const stripUnsupportedConstraints = removeUnsupportedKeywords;
 function ensureObjectType(obj: any): void {
   if (!obj || typeof obj !== "object") return;
   if (obj.properties && !obj.type) obj.type = "object";
-  for (const [key, v] of Object.entries(obj)) {
-    if (!v || typeof v !== "object") continue;
-    if (key === "properties" && !Array.isArray(v)) {
-      for (const sub of Object.values(v)) ensureObjectType(sub);
-    } else {
-      ensureObjectType(v);
-    }
-  }
+  forEachSubschema(obj, ensureObjectType);
 }
 
 function ensureArrayItems(obj: any): void {
@@ -481,9 +450,7 @@ function ensureArrayItems(obj: any): void {
       }
     }
   }
-  for (const v of Object.values(obj)) {
-    if (v && typeof v === "object") ensureArrayItems(v);
-  }
+  forEachSubschema(obj, ensureArrayItems);
 }
 
 // Gemini Schema proto validation rules:
@@ -492,11 +459,7 @@ function ensureArrayItems(obj: any): void {
 export function enforceTypeConstraints(obj: any): void {
   if (!obj || typeof obj !== "object") return;
 
-  for (const value of Object.values(obj)) {
-    if (value && typeof value === "object") {
-      enforceTypeConstraints(value);
-    }
-  }
+  forEachSubschema(obj, enforceTypeConstraints);
 
   if (obj.type === "array") {
     delete obj.properties;
@@ -543,11 +506,7 @@ function cleanupRequired(obj: any): void {
     }
   }
 
-  for (const value of Object.values(obj)) {
-    if (value && typeof value === "object") {
-      cleanupRequired(value);
-    }
-  }
+  forEachSubschema(obj, cleanupRequired);
 }
 
 function addPlaceholdersForEmptyObjects(obj: any): void {
@@ -577,11 +536,7 @@ function addPlaceholdersForEmptyObjects(obj: any): void {
     }
   }
 
-  for (const v of Object.values(obj)) {
-    if (v && typeof v === "object") {
-      addPlaceholdersForEmptyObjects(v);
-    }
-  }
+  forEachSubschema(obj, addPlaceholdersForEmptyObjects);
 }
 
 /**

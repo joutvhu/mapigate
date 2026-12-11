@@ -6,26 +6,34 @@ export function hasUnicodePropertyEscape(pattern: string): boolean {
   return typeof pattern === "string" && UNICODE_PROPERTY_ESCAPE.test(pattern);
 }
 
+function hasLookaround(pattern: string): boolean {
+  let inCharacterClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] === "\\") i++;
+    else if (inCharacterClass) {
+      if (pattern[i] === "]") inCharacterClass = false;
+    } else if (pattern[i] === "[") inCharacterClass = true;
+    else if (pattern[i] === "(" && /^\(\?<?[=!]/.test(pattern.slice(i, i + 4))) return true;
+  }
+  return false;
+}
+
 function stripNode(node: any): any {
   if (Array.isArray(node)) {
     return node.map((item) => stripNode(item));
   }
   if (!node || typeof node !== "object") return node;
 
-  const next: Record<string, any> = {};
+  const next: Record<string, any> = { ...node };
   for (const [key, value] of Object.entries(node)) {
-    if (key === "pattern" && typeof value === "string" && hasUnicodePropertyEscape(value)) {
-      continue;
+    if (key === "uniqueItems" ||
+      (key === "pattern" && typeof value === "string" && (hasUnicodePropertyEscape(value) || hasLookaround(value)))) {
+      delete next[key];
+    } else if (["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"].includes(key) && value && typeof value === "object" && !Array.isArray(value)) {
+      next[key] = Object.fromEntries(Object.entries(value).map(([name, schema]) => [name, stripNode(schema)]));
+    } else if (["items", "additionalItems", "contains", "unevaluatedItems", "additionalProperties", "unevaluatedProperties", "propertyNames", "contentSchema", "allOf", "anyOf", "oneOf", "prefixItems", "not", "if", "then", "else"].includes(key)) {
+      next[key] = stripNode(value);
     }
-    if (key === "properties" && value && typeof value === "object" && !Array.isArray(value)) {
-      const props: Record<string, any> = {};
-      for (const [propName, propSchema] of Object.entries(value)) {
-        props[propName] = stripNode(propSchema);
-      }
-      next[key] = props;
-      continue;
-    }
-    next[key] = stripNode(value);
   }
   return next;
 }

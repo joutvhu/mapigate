@@ -135,7 +135,7 @@ export class OpenCodeProvider extends BaseProvider {
     let res: ModelCallResult = { ok: false, status: 500, error: "OpenCode execution failed" };
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       res = await executeResponsesUpstream(context, this);
-      if (res.ok || context.abortController?.signal.aborted) return res;
+      if (res.ok || context.abortController?.signal.aborted || context.res?.headersSent || context.res?.writableEnded || context.res?.destroyed) return res;
       if (res.status !== 403 && res.status !== 429) return res;
 
       const errText = res.error || res.text || "";

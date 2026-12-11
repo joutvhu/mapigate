@@ -7,6 +7,7 @@ import type {
 import { rtkMetadata } from "./metadata.js";
 import { RAW_CAP, type FilterFunction } from "./constants.js";
 import { autoDetectFilter, safeApply } from "./autodetect.js";
+import { getKiroToolNames, getToolNames, isReadToolResult } from "./toolNames.js";
 
 export class RtkMethod implements ITokenSaverMethod {
   public readonly id = rtkMetadata.id;
@@ -137,6 +138,7 @@ export class RtkMethod implements ITokenSaverMethod {
         const state = body.conversationState;
         const allMessages = [...(Array.isArray(state?.history) ? state.history : [])];
         if (state?.currentMessage) allMessages.push(state.currentMessage);
+        const toolNames = getKiroToolNames(allMessages);
 
         for (const msg of allMessages) {
           const toolResults = msg?.userInputMessage?.userInputMessageContext?.toolResults;
@@ -144,7 +146,7 @@ export class RtkMethod implements ITokenSaverMethod {
 
           for (const tr of toolResults) {
             // Preserve error traces
-            if (tr.status === "error") continue;
+            if (tr.status === "error" || isReadToolResult(toolNames, tr.toolUseId)) continue;
             if (!Array.isArray(tr.content)) continue;
 
             for (const part of tr.content) {
@@ -172,12 +174,13 @@ export class RtkMethod implements ITokenSaverMethod {
         : null;
 
       if (items) {
+        const toolNames = getToolNames(items);
         for (const msg of items) {
           if (!msg) continue;
 
           // Shape: OpenAI Responses function_call_output
           if (msg.type === "function_call_output") {
-            if (msg.is_error === true || msg.status === "error") continue;
+            if (msg.is_error === true || msg.status === "error" || isReadToolResult(toolNames, msg.call_id)) continue;
             if (typeof msg.output === "string") {
               const { text, tokensSaved, filterName } = this.compressText(msg.output);
               if (tokensSaved > 0) {
@@ -206,7 +209,7 @@ export class RtkMethod implements ITokenSaverMethod {
 
           // Shape: OpenAI tool role with string content
           if (msg.role === "tool" && typeof msg.content === "string") {
-            if (msg.is_error === true || msg.status === "error") continue;
+            if (msg.is_error === true || msg.status === "error" || isReadToolResult(toolNames, msg.tool_call_id)) continue;
             const { text, tokensSaved, filterName } = this.compressText(msg.content);
             if (tokensSaved > 0) {
               totalOrig += Math.ceil(msg.content.length / 4);
@@ -220,7 +223,7 @@ export class RtkMethod implements ITokenSaverMethod {
 
           // Shape: OpenAI tool role with array content
           if (msg.role === "tool" && Array.isArray(msg.content)) {
-            if (msg.is_error === true || msg.status === "error") continue;
+            if (msg.is_error === true || msg.status === "error" || isReadToolResult(toolNames, msg.tool_call_id)) continue;
             for (const part of msg.content) {
               if (part && part.type === "text" && typeof part.text === "string") {
                 const { text, tokensSaved, filterName } = this.compressText(part.text);
@@ -244,7 +247,7 @@ export class RtkMethod implements ITokenSaverMethod {
             for (const block of msg.content) {
               if (!block || block.type !== "tool_result") continue;
               // Preserve error traces
-              if (block.is_error === true) continue;
+              if (block.is_error === true || isReadToolResult(toolNames, block.tool_use_id)) continue;
               // Preserve Anthropic block-level prompt cache breakpoint (RTK-02)
               // Modifying cached tool_result content breaks the prefix hash, causing 100% cache miss (10x cost spike)
               if (block.cache_control) continue;

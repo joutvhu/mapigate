@@ -14,6 +14,7 @@ import { formatDoneLine, logger, LogSymbol } from "../../../shared/logger.js";
 import { sanitizeErrorMessage, sanitizeHeaders } from "../../../shared/utils/errorSanitizer.js";
 import { isZeroContentResponse } from "../../../core/adapters/helpers/zeroContentCheck.js";
 import { formatOpenAiResponseForClient } from "./customExecutionHelper.js";
+import { classifyResponsesError, type ClassifiedResponsesError } from "./responsesErrorClassifier.js";
 
 function writeDebugFailedRequest(
   url: string,
@@ -346,8 +347,18 @@ export async function executeResponsesUpstream(
     }
 
     if (parsedJson?.error) {
-      const msg = sanitizeErrorMessage(parsedJson.error?.message || JSON.stringify(parsedJson.error));
-      return { ok: false, status: Number(parsedJson.error?.status || 502) || 502, error: msg, accountName: account?.name || account?.id };
+      const classified = classifyResponsesError(parsedJson.error, parsedJson, provider.id);
+      return {
+        ok: false,
+        status: classified.status,
+        error: classified.message,
+        text: classified.message,
+        errorType: classified.errorType,
+        errorCode: classified.errorCode,
+        errorParam: classified.errorParam,
+        nonRetryable: classified.nonRetryable,
+        accountName: account?.name || account?.id,
+      };
     }
 
     const { openAiResp, fullText, reasoningText, toolCallIds, usage } = extractOpenAiFromJsonResponse(
@@ -450,9 +461,13 @@ export async function executeResponsesUpstream(
       ? AnthropicAdapter.createStreamState(`msg_${requestId}`, context.body?.tools)
       : undefined;
 
+  const codexBootstrapMaxEvents = 16;
+  const codexBootstrapMaxBytes = 256 * 1024;
   let headersSent = false;
   let ttftMs: number | undefined;
   let sentDone = false;
+  const pendingPassthroughEvents: string[] = [];
+  let pendingPassthroughBytes = 0;
 
   const ensureSseHeaders = () => {
     if (headersSent || res.writableEnded || res.destroyed) return;
@@ -475,6 +490,13 @@ export async function executeResponsesUpstream(
 
   const emitOpenAiChunk = (chunk: any) => {
     if (!clientStreaming || res.writableEnded || res.destroyed) return;
+    if (clientFormat === "responses") {
+      if (provider.id !== "codex") {
+        flushPendingPassthrough();
+        ensureSseHeaders();
+      }
+      return;
+    }
     ensureSseHeaders();
     if (clientFormat === "anthropic" && anthropicState) {
       for (const ev of AnthropicAdapter.openAiChunkToAnthropicEvent(chunk, `msg_${requestId}`, anthropicState)) {
@@ -496,8 +518,7 @@ export async function executeResponsesUpstream(
   let completedResponse: any = null;
   let usage: any = undefined;
   let terminalFinishReason: string | undefined;
-  let upstreamError: { status: number; message: string } | null = null;
-  const pendingPassthroughEvents: string[] = [];
+  let upstreamError: ClassifiedResponsesError | null = null;
   let sawValidStreamEvent = false;
 
   const flushPendingPassthrough = () => {
@@ -509,6 +530,7 @@ export async function executeResponsesUpstream(
       }
     }
     pendingPassthroughEvents.length = 0;
+    pendingPassthroughBytes = 0;
   };
 
   const handleEvent = (ev: any, rawBlock?: string) => {
@@ -520,12 +542,7 @@ export async function executeResponsesUpstream(
         res.write(rawBlock);
       }
       const errObj = ev.response?.error || ev.error || ev;
-      const message =
-        errObj?.message ||
-        ev?.detail ||
-        (typeof errObj === "string" ? errObj : `${provider.id} response failed`);
-      const status = Number(errObj?.status || errObj?.statusCode || 502) || 502;
-      upstreamError = { status, message: sanitizeErrorMessage(message) };
+      upstreamError = classifyResponsesError(errObj, ev, provider.id);
       return;
     }
 
@@ -633,9 +650,12 @@ export async function executeResponsesUpstream(
         if (!res.writableEnded && !res.destroyed) res.write(rawBlock);
       } else {
         pendingPassthroughEvents.push(rawBlock);
-        const isPreamble = t === "response.created" || t === "response.in_progress";
+        pendingPassthroughBytes += Buffer.byteLength(rawBlock);
+        const isPreamble = t === "response.created" || t === "response.in_progress" ||
+          (provider.id === "codex" && (t === "response.metadata" || t === "codex.rate_limits" || t === "codex.response.metadata"));
         const isTerminal = t === "response.completed" || t === "response.incomplete";
         const shouldFlush =
+          (provider.id === "codex" && (pendingPassthroughEvents.length > codexBootstrapMaxEvents || pendingPassthroughBytes > codexBootstrapMaxBytes)) ||
           (!isPreamble && !isTerminal) ||
           (isTerminal &&
             (Boolean(fullText) ||
@@ -691,20 +711,37 @@ export async function executeResponsesUpstream(
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
-    for (const rawLine of lines) processLine(rawLine);
+    for (const rawLine of lines) {
+      processLine(rawLine);
+      if (upstreamError) break;
+    }
     if (upstreamError) break;
+    if (provider.id === "codex" && clientStreaming && clientFormat === "responses" && !headersSent &&
+      pendingPassthroughBytes + Buffer.byteLength(buffer) > codexBootstrapMaxBytes) {
+      flushPendingPassthrough();
+      ensureSseHeaders();
+    }
   }
   if (!upstreamError && buffer.trim()) processLine(buffer);
 
   if (upstreamError) {
-    const err: { status: number; message: string } = upstreamError;
-    if (!sawValidStreamEvent && !headersSent) {
-      return { ok: false, status: err.status, error: err.message, text: err.message, accountName: account?.name || account?.id };
-    }
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+    const err: ClassifiedResponsesError = upstreamError;
     if (headersSent && !res.writableEnded && !res.destroyed) {
       res.end();
     }
-    return { ok: false, status: err.status, error: err.message, text: err.message, accountName: account?.name || account?.id };
+    return {
+      ok: false,
+      status: err.status,
+      error: err.message,
+      text: err.message,
+      errorType: err.errorType,
+      errorCode: err.errorCode,
+      errorParam: err.errorParam,
+      nonRetryable: err.nonRetryable,
+      accountName: account?.name || account?.id,
+    };
   }
 
   const toolCallIds = Array.from(toolMetaByItemId.values()).map((tc) => tc.id).filter(Boolean);

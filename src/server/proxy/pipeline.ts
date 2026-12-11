@@ -26,17 +26,23 @@ import crypto from "node:crypto";
 export function formatProxyErrorResponse(
   status: number,
   message: string,
-  clientFormat: "openai" | "anthropic" | "responses"
+  clientFormat: "openai" | "anthropic" | "responses",
+  details?: { errorType?: string; errorCode?: string; errorParam?: string | null }
 ): any {
   if (clientFormat === "anthropic") {
     const errorType =
-      status === 429
+      details?.errorType ||
+      (status === 429
         ? "rate_limit_error"
         : status === 401
         ? "authentication_error"
+        : status === 403
+        ? "permission_error"
+        : status === 404
+        ? "not_found_error"
         : status >= 500
         ? "api_error"
-        : "invalid_request_error";
+        : "invalid_request_error");
     return {
       type: "error",
       error: {
@@ -50,7 +56,17 @@ export function formatProxyErrorResponse(
     return {
       type: "error",
       error: {
-        code: status === 429 ? "rate_limit_exceeded" : status === 401 ? "invalid_api_key" : "server_error",
+        ...(details?.errorType ? { type: details.errorType } : {}),
+        code:
+          details?.errorCode ||
+          (status === 429
+            ? "rate_limit_exceeded"
+            : status === 401
+            ? "invalid_api_key"
+            : status >= 400 && status < 500
+            ? "invalid_request_error"
+            : "server_error"),
+        ...(details?.errorParam !== undefined ? { param: details.errorParam } : {}),
         message,
       },
     };
@@ -59,9 +75,23 @@ export function formatProxyErrorResponse(
   return {
     error: {
       message,
-      type: status === 429 ? "rate_limit_error" : "proxy_error",
-      param: null,
-      code: status === 429 ? "rate_limit_exceeded" : status === 401 ? "invalid_api_key" : "service_unavailable",
+      type:
+        details?.errorType ||
+        (status === 429
+          ? "rate_limit_error"
+          : status >= 400 && status < 500
+          ? "invalid_request_error"
+          : "proxy_error"),
+      param: details?.errorParam ?? null,
+      code:
+        details?.errorCode ||
+        (status === 429
+          ? "rate_limit_exceeded"
+          : status === 401
+          ? "invalid_api_key"
+          : status >= 400 && status < 500
+          ? "invalid_request_error"
+          : "service_unavailable"),
     },
   };
 }
@@ -409,7 +439,13 @@ export async function runProxyPipeline(
       });
 
       if (!res.headersSent) {
-        res.status(status).json(formatProxyErrorResponse(status, errMsg, clientFormat));
+        res.status(status).json(
+          formatProxyErrorResponse(status, errMsg, clientFormat, {
+            errorType: result.errorType,
+            errorCode: result.errorCode,
+            errorParam: result.errorParam,
+          })
+        );
       } else if (!res.writableEnded && !res.destroyed) {
         try {
           res.end();

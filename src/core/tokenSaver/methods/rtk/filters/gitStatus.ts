@@ -11,9 +11,10 @@
 import { STATUS_MAX_FILES, STATUS_MAX_UNTRACKED } from "../constants.js";
 
 export function gitStatus(input: string): string {
+  if (input.includes("\0")) return input;
   const lines = input.split("\n");
   if (lines.length === 0 || (lines.length === 1 && !lines[0].trim())) {
-    return "Clean working tree";
+    return input;
   }
 
   let branch = "";
@@ -59,7 +60,7 @@ export function gitStatus(input: string): string {
     }
 
     // Porcelain status (2 chars + space + path)
-    if (raw.length >= 3 && /^[ MADRCU?!][ MADRCU?!] /.test(raw)) {
+    if (/^(?!  )[ MADRCU?!][ MADRCU?!] (?=.*\S)/.test(raw)) {
       const x = raw[0];
       const y = raw[1];
       const file = raw.slice(3);
@@ -100,6 +101,10 @@ export function gitStatus(input: string): string {
       }
       continue;
     }
+  }
+
+  if (staged === 0 && modified === 0 && untracked === 0 && conflicts === 0 && !/^nothing to commit\b/im.test(input)) {
+    return input;
   }
 
   let out = "";

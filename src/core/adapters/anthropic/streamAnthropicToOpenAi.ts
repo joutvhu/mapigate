@@ -121,26 +121,16 @@ export function anthropicChunkToOpenAiEvent(
         toolIdx = streamState.toolCallIndex++;
         streamState.blockIndexToToolCallIndex.set(rawIndex, toolIdx);
       }
+      streamState.emptyToolBlockIndices.delete(rawIndex);
 
       events.push(
         `data: ${JSON.stringify({
-          id: chunkId,
-          object: "chat.completion.chunk",
-          created,
-          choices: [
-            {
-              index: 0,
-              delta: {
-                tool_calls: [
-                  {
-                    index: toolIdx,
-                    function: { arguments: event.delta.partial_json },
-                  },
-                ],
-              },
-              finish_reason: null,
-            },
-          ],
+          id: chunkId, object: "chat.completion.chunk", created,
+          choices: [{
+            index: 0,
+            delta: { tool_calls: [{ index: toolIdx, function: { arguments: event.delta.partial_json } }] },
+            finish_reason: null,
+          }],
         })}\n\n`
       );
     }
@@ -151,33 +141,44 @@ export function anthropicChunkToOpenAiEvent(
       toolIdx = streamState.toolCallIndex++;
       streamState.blockIndexToToolCallIndex.set(rawIndex, toolIdx);
     }
+    const input = event.content_block.input;
+    if (input === undefined ||
+        (input !== null && typeof input === "object" && !Array.isArray(input) && Object.keys(input).length === 0)) {
+      streamState.emptyToolBlockIndices.add(rawIndex);
+    } else streamState.emptyToolBlockIndices.delete(rawIndex);
 
     events.push(
       `data: ${JSON.stringify({
-        id: chunkId,
-        object: "chat.completion.chunk",
-        created,
-        choices: [
-          {
-            index: 0,
-            delta: {
-              tool_calls: [
-                {
-                  index: toolIdx,
-                  id: event.content_block.id,
-                  type: "function",
-                  function: {
-                    name: event.content_block.name,
-                    arguments: "",
-                  },
-                },
-              ],
-            },
-            finish_reason: null,
+        id: chunkId, object: "chat.completion.chunk", created,
+        choices: [{
+          index: 0,
+          delta: {
+            tool_calls: [{
+              index: toolIdx,
+              id: event.content_block.id,
+              type: "function",
+              function: { name: event.content_block.name, arguments: "" },
+            }],
           },
-        ],
+          finish_reason: null,
+        }],
       })}\n\n`
     );
+  } else if (event.type === "content_block_stop") {
+    const rawIndex = typeof event.index === "number" ? event.index : 0;
+    const toolIdx = streamState.blockIndexToToolCallIndex.get(rawIndex);
+    if (toolIdx !== undefined && streamState.emptyToolBlockIndices.delete(rawIndex)) {
+      events.push(
+        `data: ${JSON.stringify({
+          id: chunkId, object: "chat.completion.chunk", created,
+          choices: [{
+            index: 0,
+            delta: { tool_calls: [{ index: toolIdx, function: { arguments: "{}" } }] },
+            finish_reason: null,
+          }],
+        })}\n\n`
+      );
+    }
   } else if (event.type === "message_delta") {
     if (streamState.toolRescuer) {
       const { calls, cleanText } = streamState.toolRescuer.flush();

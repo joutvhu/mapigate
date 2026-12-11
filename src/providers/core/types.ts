@@ -124,6 +124,10 @@ export interface ModelCallResult {
   isStream?: boolean;
   stream?: any;
   error?: string;
+  errorType?: string;
+  errorCode?: string;
+  errorParam?: string | null;
+  nonRetryable?: boolean;
   modelUsed?: string;
   accountName?: string;
   logged?: boolean;

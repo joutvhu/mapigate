@@ -25,6 +25,7 @@ export interface FallbackChatOptions {
   body: any;
   models: string[];
   handleSingleModel: SingleModelHandler;
+  isResponseCommitted?: () => boolean;
   log?: { info: (...args: any[]) => void; warn: (...args: any[]) => void };
   comboName?: string;
   comboStrategy?: ComboStrategy;

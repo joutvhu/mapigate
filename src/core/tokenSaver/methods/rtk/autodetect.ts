@@ -23,7 +23,7 @@ const RE_GIT_DIFF = /^diff --git /m;
 const RE_GIT_DIFF_HUNK = /^@@ /m;
 const RE_GIT_STATUS = /^On branch |^nothing to commit|^Changes (not |to be )|^Untracked files:/m;
 const RE_GIT_LOG = /^[*|/\\ ]*commit [0-9a-f]{7,40}$/m;
-const RE_PORCELAIN = /^[ MADRCU?!][ MADRCU?!] \S/m;
+const RE_PORCELAIN = /^(?!  )[ MADRCU?!][ MADRCU?!] (?=.*\S)/m;
 const RE_BUILD_OUTPUT =
   /^(?:npm (?:warn|error|ERR!)|yarn (?:warn|error)|\s*Compiling\s+\S+\s+v\d+|\s*Downloading\s+\S+\s+v\d+|added \d+ package|\[ERROR\]|BUILD (?:SUCCESS|FAILED)|\s*Finished\s+(?:['`]?(?:dev|release|test|bench)['`]?|target\(s\)|in\s+\d)|Successfully (?:installed|built)|ERROR:)/im;
 const RE_STRONG_BUILD_HEADER =
@@ -130,7 +130,7 @@ function isPathLike(line: string): boolean {
 function isMostlyPorcelain(head: string): boolean {
   const lines = head.split("\n").filter((l) => l.trim());
   if (lines.length < 3) return false;
-  const hits = lines.filter((l) => RE_PORCELAIN.test(l)).length;
+  const hits = lines.filter((l) => !READ_NUMBERED_LINE_RE.test(l) && RE_PORCELAIN.test(l)).length;
   return hits / lines.length >= 0.6;
 }
 

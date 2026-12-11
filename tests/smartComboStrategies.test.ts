@@ -331,7 +331,7 @@ test("executeSingleModel - does not mutate caller body or strip cache_control fr
   ProviderRepository.saveProvider({
     id: mockProvId,
     name: "Mock Strip Provider",
-    baseUrl: "http://127.0.0.1:59999/v1", // Non-listening port to fail fast
+    baseUrl: "https://example.invalid/v1",
     format: "openai",
     isActive: true,
     createdAt: Date.now(),
@@ -361,6 +361,13 @@ test("executeSingleModel - does not mutate caller body or strip cache_control fr
     ],
   };
 
+  let capturedBody: any;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body));
+    throw Object.assign(new Error("Mocked upstream failure"), { code: "ECONNREFUSED" });
+  }) as typeof fetch;
+
   try {
     await executeSingleModel({
       req: {} as any,
@@ -374,9 +381,12 @@ test("executeSingleModel - does not mutate caller body or strip cache_control fr
   } catch {
     // Expected fetch failure
   } finally {
+    globalThis.fetch = originalFetch;
     ProviderRepository.deleteAccount(mockAccId);
     ProviderRepository.deleteProvider(mockProvId);
   }
+
+  assert.equal(capturedBody?.messages?.[0]?.content?.[0]?.cache_control, undefined);
 
   // Crucial invariant: original input body MUST retain cache_control even though
   // the provider format was OpenAI which stripped cache_control on upstream body!

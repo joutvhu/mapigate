@@ -328,13 +328,16 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
 
       const errText = customResult.text || customResult.error || "";
       const cleanErrText = sanitizeErrorMessage(errText);
-      const resFailure = recordResilienceFailure({
-        providerId: targetProviderId, accountId: account?.id, model: targetModel,
-        status: customResult.status, errorText: cleanErrText,
-      });
+      const resFailure = customResult.nonRetryable
+        ? { infrastructure: false, rateLimited: false, terminal: false, modelLocked: false, cooldownMs: undefined }
+        : recordResilienceFailure({
+            providerId: targetProviderId, accountId: account?.id, model: targetModel,
+            status: customResult.status, errorText: cleanErrText,
+          });
 
       const shouldFailover =
         !res?.headersSent &&
+        !customResult.nonRetryable &&
         (resFailure.rateLimited ||
           customResult.status >= 500 ||
           customResult.status === 401 ||

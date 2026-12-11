@@ -54,6 +54,7 @@ export class ComboProvider implements IProvider {
       body: context.body,
       models,
       handleSingleModel: dispatchSingleModel,
+      isResponseCommitted: () => Boolean(context.res?.headersSent || context.res?.writableEnded || context.res?.destroyed),
       comboName,
       comboStrategy: strategy as ComboStrategy,
       comboStickyLimit: strategy === "round-robin" ? 1 : undefined,

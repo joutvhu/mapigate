@@ -1,3 +1,5 @@
+import { decodeInlineText } from "./inlineData.js";
+
 export interface GeminiFunctionCall {
   id?: string;
   name: string;
@@ -282,11 +284,16 @@ export function convertGeminiToOpenAI(
         if (p.text) {
           contentBlocks.push({ type: "text", text: p.text });
         } else if (p.inlineData?.data) {
-          const mime = p.inlineData.mimeType || "image/png";
-          contentBlocks.push({
-            type: "image_url",
-            image_url: { url: `data:${mime};base64,${p.inlineData.data}` },
-          });
+          const text = decodeInlineText(p.inlineData);
+          if (text !== null) {
+            contentBlocks.push({ type: "text", text });
+          } else {
+            const mime = p.inlineData.mimeType || "image/png";
+            contentBlocks.push({
+              type: "image_url",
+              image_url: { url: `data:${mime};base64,${p.inlineData.data}` },
+            });
+          }
         }
       }
       if (contentBlocks.length > 0) {

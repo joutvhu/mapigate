@@ -52,6 +52,7 @@ export interface AnthropicStreamState {
 export interface AnthropicToOpenAiStreamState {
   toolCallIndex: number;
   blockIndexToToolCallIndex: Map<number, number>;
+  emptyToolBlockIndices: Set<number>;
   promptTokens?: number;
   cachedTokens?: number;
   cacheCreationTokens?: number;
@@ -82,6 +83,7 @@ export function createAnthropicToOpenAiState(toolNames?: Set<string>): Anthropic
   return {
     toolCallIndex: 0,
     blockIndexToToolCallIndex: new Map(),
+    emptyToolBlockIndices: new Set(),
     promptTokens: 0,
     cachedTokens: 0,
     cacheCreationTokens: 0,

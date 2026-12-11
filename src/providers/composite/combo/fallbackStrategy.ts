@@ -78,6 +78,7 @@ export async function handleFallbackChat(options: FallbackChatOptions): Promise<
     body,
     models,
     handleSingleModel,
+    isResponseCommitted,
     log = defaultComboLogger,
     comboName = "",
     comboStrategy = "fallback",
@@ -141,6 +142,9 @@ export async function handleFallbackChat(options: FallbackChatOptions): Promise<
       const durationMs = Date.now() - startTime;
       recordComboModelResult(modelStr, res.ok, durationMs);
 
+      if (!res.ok && isResponseCommitted?.()) {
+        return { ...res, modelUsed: modelStr };
+      }
       if (res.ok) {
         const bodyToCheck =
           res.json !== undefined ? res.json : res.data !== undefined ? res.data : res.text;
@@ -157,6 +161,10 @@ export async function handleFallbackChat(options: FallbackChatOptions): Promise<
       }
 
       const errText = res.error || res.text || String(res.status);
+      if (res.nonRetryable) {
+        log.warn(`[COMBO:Fallback] Model ${modelStr}${res.accountName ? ` [${res.accountName}]` : ""} failed with non-retryable error ${res.status}: ${errText}`);
+        return { ...res, modelUsed: modelStr };
+      }
       const { shouldFallback, cooldownMs, requestScoped } = checkFallbackError(res.status, errText);
 
       lastStatus = res.status;
@@ -187,6 +195,9 @@ export async function handleFallbackChat(options: FallbackChatOptions): Promise<
       lastStatus = 500;
       lastError = formatUpstreamFetchError(err);
       log.warn(`[COMBO:Fallback] Model ${modelStr} threw exception: ${lastError}`);
+      if (isResponseCommitted?.()) {
+        return { ok: false, status: lastStatus, error: lastError, modelUsed: modelStr };
+      }
     }
   }
 
