@@ -17,7 +17,7 @@ export function CallbackPage() {
     const userId = params.get("user_id") || params.get("userId");
     const refreshToken = params.get("refreshToken") || params.get("data") || params.get("RefreshToken");
     const userJwt = params.get("userJwt");
-    const state = params.get("state") || params.get("loginTraceID");
+    const state = params.get("state") || params.get("loginTraceID") || params.get("login_trace_id");
     const error = params.get("error");
     const errorDescription = params.get("error_description");
 

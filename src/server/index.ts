@@ -334,7 +334,7 @@ function renderOAuthCallbackHtml(): string {
     const userId = params.get("user_id") || params.get("userId");
     const refreshToken = params.get("refreshToken") || params.get("data") || params.get("RefreshToken");
     const userJwt = params.get("userJwt");
-    const state = params.get("state") || params.get("loginTraceID");
+    const state = params.get("state") || params.get("loginTraceID") || params.get("login_trace_id");
     const error = params.get("error");
     const errorDescription = params.get("error_description");
 
@@ -351,12 +351,28 @@ function renderOAuthCallbackHtml(): string {
       fullUrl: window.location.href,
     };
 
-    // 1. postMessage to opener with origin validation
+    // 1. postMessage to opener with origin validation (allow same-port loopback siblings)
     if (window.opener) {
-      try {
-        const targetOrigin = window.location.origin || "*";
-        window.opener.postMessage({ type: "oauth_callback", data: callbackData }, targetOrigin);
-      } catch (e) {}
+      const targetOrigins = [window.location.origin];
+      const currentHost = window.location.hostname.toLowerCase();
+      const isLoopback =
+        currentHost === "localhost" ||
+        currentHost === "127.0.0.1" ||
+        currentHost === "[::1]" ||
+        currentHost === "::1";
+      if (isLoopback) {
+        const portSuffix = window.location.port ? ":" + window.location.port : "";
+        const proto = window.location.protocol;
+        for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+          const sibling = proto + "//" + host + portSuffix;
+          if (!targetOrigins.includes(sibling)) targetOrigins.push(sibling);
+        }
+      }
+      for (const targetOrigin of targetOrigins) {
+        try {
+          window.opener.postMessage({ type: "oauth_callback", data: callbackData }, targetOrigin);
+        } catch (e) {}
+      }
     }
 
     // 2. BroadcastChannel

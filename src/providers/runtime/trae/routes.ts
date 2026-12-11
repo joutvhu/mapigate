@@ -145,7 +145,7 @@ export const traeOAuthHandler: ProviderOAuthHandler = {
       authUrl,
       flowType: "authorization_code",
       redirectUri: callbackUrl,
-      state: params.state || loginTraceId,
+      state: loginTraceId,
       codeVerifier: machineId,
     };
   },
@@ -202,11 +202,15 @@ export const traeOAuthHandler: ProviderOAuthHandler = {
     let email: string | undefined;
     try {
       const userRes = await fetch(TRAE_USER_INFO_URL, {
+        method: "POST",
         headers: {
           Accept: "application/json",
+          "Content-Type": "application/json",
           "Authorization": `Cloud-IDE-JWT ${accessToken}`,
           "x-cloudide-token": accessToken,
+          "User-Agent": "Trae/1.0.0",
         },
+        body: JSON.stringify({}),
       });
       if (userRes.ok) {
         const uData: any = await userRes.json();

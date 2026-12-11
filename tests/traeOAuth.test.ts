@@ -22,6 +22,7 @@ test("Trae OAuth Handler - authorize builds valid authUrl with 127.0.0.1/authori
       provider: "trae",
       redirectUri: "http://localhost:20128/callback",
       appPort: "20128",
+      state: "random_pkce_state_should_not_override_login_trace_id",
     });
 
     assert.ok(res);
@@ -29,6 +30,10 @@ test("Trae OAuth Handler - authorize builds valid authUrl with 127.0.0.1/authori
     // Trae strict regex validation: /^http:\/\/127\.0\.0\.1:(\d+)\/authorize$/
     assert.ok(res.authUrl.includes("auth_callback_url=http%3A%2F%2F127.0.0.1%3A20128%2Fauthorize"));
     assert.equal(res.redirectUri, "http://127.0.0.1:20128/authorize");
+    const parsedAuthUrl = new URL(res.authUrl);
+    const loginTraceId = parsedAuthUrl.searchParams.get("login_trace_id");
+    assert.ok(loginTraceId);
+    assert.equal(res.state, loginTraceId);
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -36,8 +41,9 @@ test("Trae OAuth Handler - authorize builds valid authUrl with 127.0.0.1/authori
 
 test("Trae OAuth Handler - exchange token from callback query", async () => {
   const origFetch = globalThis.fetch;
+  let userInfoMethod = "";
   try {
-    globalThis.fetch = async (input: any) => {
+    globalThis.fetch = async (input: any, init?: any) => {
       const url = String(input);
       if (url.includes("/ExchangeToken")) {
         return new Response(
@@ -52,6 +58,7 @@ test("Trae OAuth Handler - exchange token from callback query", async () => {
         );
       }
       if (url.includes("/GetUserInfo")) {
+        userInfoMethod = init?.method || "GET";
         return new Response(
           JSON.stringify({
             Result: {
@@ -76,6 +83,7 @@ test("Trae OAuth Handler - exchange token from callback query", async () => {
     assert.equal(res.success, true);
     assert.ok(res.account?.id);
     assert.equal(res.account?.name, "Trae Developer");
+    assert.equal(userInfoMethod, "POST");
   } finally {
     globalThis.fetch = origFetch;
   }
