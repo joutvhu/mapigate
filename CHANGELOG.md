@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.6.14] - 2026-12-11
+
+### Features
+
+#### Account-Specific Scanning & Ollama
+- **Per-Account Model Scanning**: Updated `scanProviderModels` to probe each account using its own `providerSpecificData.baseUrl`, including when no provider-level base URL is configured. A custom scan URL that differs from configured defaults takes precedence over account-level endpoints.
+- **Ollama Native Chat & Endpoint Discovery**: Added native `/api/chat` execution for Ollama Local, preserved OpenAI-compatible `/v1/chat/completions` endpoints, and normalized `/api/chat` and `/v1` URLs when discovering models through `/api/tags` and `/v1/models`.
+
+#### Amazon Model Catalog & Pricing
+- **Ergo and Nova Model Data**: Added capabilities, standard display names, and token pricing for Amazon Ergo 1.0 and Nova 2 Pro, Nova 2 Lite, Nova Premier, Nova Pro, Nova Lite, and Nova Micro. Added Ergo 1.0, Nova 2 Lite, Nova Pro, and Nova Lite to Coarena's catalog and updated free-tier model grouping.
+
+#### Autostart & Windows Tray
+- **In-Process Autostart**: Updated the direct autostart boot path to start the gateway in-process, close the settings database after reading endpoint configuration, handle occupied ports, and redirect logs on non-macOS platforms.
+- **Windows Tray Startup**: Replaced startup-time C# compilation for DPI awareness with in-memory P/Invoke and deferred the autostart registry check until the tray menu opens.
+
+### Fixes
+
+#### Model Capabilities & Reasoning Effort
+- **Target-Aware Effort Resolution**: Merged incomplete provider model metadata with capability fallbacks while preserving explicit non-reasoning declarations. Fixed effort selection for Antigravity model variants and required registry evidence before treating a model name as a fixed thinking variant.
+- **Verified Effort Controls**: Updated model availability and dashboard selectors to use model-specific reasoning capabilities, avoid offering unsupported effort levels, and display `Model-defined` when a provider has no declared thinking options. Codex model metadata now includes `none` and `minimal` and no longer advertises `ultra`.
+- **Provider Request Translation & Self-Healing**: Applied target-aware effort resolution to Azure, Ollama, Kiro Responses, and OpenCode Go requests; removed conflicting OpenAI reasoning fields where appropriate; and extended request correction to recognize rejected `reasoning.effort` controls.
+
+#### Connection Validation
+- **Ollama & Provider Diagnostics**: Normalized Ollama endpoint paths before connection validation and improved error messages for unsuccessful probes, including underlying connection and DNS errors.
+
+### Chores
+
+#### Runtime Alignment & Dependencies
+- **Antigravity Client Alignment**: Updated `ANTIGRAVITY_IDE_VERSION` to `2.39.0` and `ANTIGRAVITY_CHANGELIST` to `1038497264`.
+- **Dependency Maintenance**: Updated `ora` to `^10.0.0` and removed the unused direct `dotenv` dependency.
+
 ## [0.6.12] - 2026-12-05
 
 ### Features
