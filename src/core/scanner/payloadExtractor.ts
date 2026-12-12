@@ -141,12 +141,26 @@ export function extractModelsFromPayload(data: unknown, providerId?: string): Sc
       const isVisionFromCaps = typeof recCaps?.vision === "boolean" ? recCaps.vision : false;
       const isReasoningFromCaps = typeof recCaps?.reasoning === "boolean" ? recCaps.reasoning : false;
 
+      const schema =
+        rec.additionalModelRequestFieldsSchema &&
+        typeof rec.additionalModelRequestFieldsSchema === "object" &&
+        !Array.isArray(rec.additionalModelRequestFieldsSchema)
+          ? (rec.additionalModelRequestFieldsSchema as Record<string, any>)
+          : undefined;
+      const schemaProps = schema?.properties;
+      const kiroEffortEnum =
+        schemaProps?.output_config?.properties?.effort?.enum ??
+        schemaProps?.reasoning?.properties?.effort?.enum;
+      const kiroThinkingEnum = schemaProps?.thinking?.properties?.type?.enum;
+
       const isImageSupported =
         isVisionFromCaps ||
         (Array.isArray((rec as any).supportedInputTypes) &&
           (rec as any).supportedInputTypes.includes("IMAGE"));
       const isReasoning =
         isReasoningFromCaps ||
+        (Array.isArray(kiroEffortEnum) && kiroEffortEnum.length > 0) ||
+        (Array.isArray(kiroThinkingEnum) && kiroThinkingEnum.length > 0) ||
         id.includes("thinking") ||
         id.includes("r1") ||
         id.includes("reasoning") ||
@@ -156,7 +170,11 @@ export function extractModelsFromPayload(data: unknown, providerId?: string): Sc
         ? rec.supported_reasoning_levels
             .map((lvl: any) => (typeof lvl?.effort === "string" ? lvl.effort.trim().toLowerCase() : ""))
             .filter(Boolean)
-        : undefined;
+        : Array.isArray(kiroEffortEnum)
+          ? kiroEffortEnum
+              .map((lvl: any) => (typeof lvl === "string" ? lvl.trim().toLowerCase() : ""))
+              .filter(Boolean)
+          : undefined;
 
       const caps = getCapabilitiesForModel(providerId || "openai", id);
       results.push({

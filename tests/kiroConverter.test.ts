@@ -916,4 +916,58 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
       { index: 1, function: { arguments: '{"y":2}' } },
     ]);
   });
+
+  it("extracts supportedEfforts and reasoning capability from Kiro ListAvailableModels schema", async () => {
+    const { extractModelsFromPayload } = await import("../src/core/scanner/payloadExtractor.js");
+    const extracted = extractModelsFromPayload(
+      {
+        models: [
+          {
+            modelId: "claude-opus-5",
+            modelName: "Claude Opus 5",
+            supportedInputTypes: ["TEXT", "IMAGE"],
+            tokenLimits: { maxInputTokens: 200000 },
+            additionalModelRequestFieldsSchema: {
+              properties: {
+                output_config: {
+                  properties: {
+                    effort: { enum: ["low", "medium", "high", "xhigh", "max"] },
+                  },
+                },
+                thinking: {
+                  properties: {
+                    type: { enum: ["adaptive", "disabled"] },
+                  },
+                },
+              },
+            },
+          },
+          {
+            modelId: "amazon-ergo",
+            modelName: "Amazon Ergo",
+            supportedInputTypes: ["TEXT"],
+            additionalModelRequestFieldsSchema: {
+              properties: {
+                reasoning: {
+                  properties: {
+                    effort: { enum: ["low", "medium", "high"] },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+      "kiro"
+    );
+
+    assert.equal(extracted.length, 2);
+    assert.deepEqual(extracted[0].supportedEfforts, ["low", "medium", "high", "xhigh", "max"]);
+    assert.equal(extracted[0].capabilities?.vision, true);
+    assert.equal(extracted[0].capabilities?.reasoning, true);
+    assert.equal(extracted[0].contextLength, 200000);
+
+    assert.deepEqual(extracted[1].supportedEfforts, ["low", "medium", "high"]);
+    assert.equal(extracted[1].capabilities?.reasoning, true);
+  });
 });

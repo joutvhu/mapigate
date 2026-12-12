@@ -3,8 +3,8 @@
  * Single Source of Truth (SSOT) for Kiro runtime provider.
  */
 
-export const KIRO_IDE_VERSION = "1.6.42";
-export const KIRO_KAS_VERSION = "0.66.153";
+export const KIRO_IDE_VERSION = "1.7.25";
+export const KIRO_KAS_VERSION = "0.66.164";
 export const KIRO_OS_PLATFORM = "win32";
 export const KIRO_DEFAULT_REGION = "us-east-1";
 export const KIRO_CLIENT_ATTRIBUTION = "kiro-ide";

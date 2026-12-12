@@ -132,46 +132,85 @@ export class KiroProvider extends OpenAiCompatibleProvider {
       { url: qUrl, target: "AmazonCodeWhispererService.ListAvailableModels" },
     ];
 
+    const MAX_PAGES = 10;
     let lastError: string | undefined;
 
     for (const { url, target } of candidates) {
-      try {
-        const res = ((await undiciFetch(url, {
-          method: "POST",
-          headers: {
-            ...baseHeaders,
-            "x-amz-target": target,
-          },
-          body: JSON.stringify({
-            origin: "AI_EDITOR",
-            ...(profileArn ? { profileArn } : {}),
-          }),
-          signal: AbortSignal.timeout(timeoutMs),
-          dispatcher: getPublicDnsAgent(),
-        })) as unknown as globalThis.Response);
+      const mergedModels: any[] = [];
+      let defaultModel: any = undefined;
+      let nextToken: string | undefined = undefined;
+      let pageFailed = false;
 
-        if (res.ok || res.status === 200) {
-          const payload: any = await res.json();
-          // Check for Coral exception payloads returned with HTTP 200
-          if (payload?.__type?.includes("Exception") || payload?.Output?.__type?.includes("Exception")) {
-            lastError = payload?.message || payload?.Output?.message || "Unknown Coral service exception";
-            continue;
-          }
+      for (let page = 0; page < MAX_PAGES; page++) {
+        try {
+          const res = ((await undiciFetch(url, {
+            method: "POST",
+            headers: {
+              ...baseHeaders,
+              "x-amz-target": target,
+            },
+            body: JSON.stringify({
+              origin: "AI_EDITOR",
+              ...(profileArn ? { profileArn } : {}),
+              ...(nextToken ? { nextToken } : {}),
+            }),
+            signal: AbortSignal.timeout(timeoutMs),
+            dispatcher: getPublicDnsAgent(),
+          })) as unknown as globalThis.Response);
 
-          const models = extractModelsFromPayload(payload, this.id);
-          if (models.length > 0) {
-            return {
-              success: true,
-              endpointUrl: url,
-              models,
-              count: models.length,
-            };
+          if (res.ok || res.status === 200) {
+            const payload: any = await res.json();
+            // Check for Coral exception payloads returned with HTTP 200
+            if (payload?.__type?.includes("Exception") || payload?.Output?.__type?.includes("Exception")) {
+              lastError = payload?.message || payload?.Output?.message || "Unknown Coral service exception";
+              pageFailed = true;
+              break;
+            }
+
+            if (!defaultModel && payload?.defaultModel) {
+              defaultModel = payload.defaultModel;
+            }
+            if (Array.isArray(payload?.models) && payload.models.length > 0) {
+              mergedModels.push(...payload.models);
+            } else if (page === 0) {
+              const directExtracted = extractModelsFromPayload(payload, this.id);
+              if (directExtracted.length > 0) {
+                return {
+                  success: true,
+                  endpointUrl: url,
+                  models: directExtracted,
+                  count: directExtracted.length,
+                };
+              }
+            }
+
+            nextToken = typeof payload?.nextToken === "string" && payload.nextToken ? payload.nextToken : undefined;
+            if (!nextToken) break;
+          } else {
+            lastError = `Endpoint ${url} returned HTTP ${res.status}: ${res.statusText}`;
+            pageFailed = true;
+            break;
           }
-        } else {
-          lastError = `Endpoint ${url} returned HTTP ${res.status}: ${res.statusText}`;
+        } catch (err: unknown) {
+          lastError = err instanceof Error ? err.message : String(err);
+          pageFailed = true;
+          break;
         }
-      } catch (err: unknown) {
-        lastError = err instanceof Error ? err.message : String(err);
+      }
+
+      if (!pageFailed || mergedModels.length > 0) {
+        const models = extractModelsFromPayload(
+          { ...(defaultModel ? { defaultModel } : {}), models: mergedModels },
+          this.id
+        );
+        if (models.length > 0) {
+          return {
+            success: true,
+            endpointUrl: url,
+            models,
+            count: models.length,
+          };
+        }
       }
     }
 
