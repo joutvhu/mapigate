@@ -1,8 +1,10 @@
 import { OpenAiCompatibleProvider } from "../../core/base/openAiProvider.js";
 import type { ModelCallResult, ProviderRequestContext, ProviderProbeContext, ProviderProbeResult } from "../../core/types.js";
+import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
 import { buildResponsesRequestPayload } from "../../core/base/responsesPayloadBuilder.js";
 import { executeResponsesUpstream } from "../../core/base/responsesExecution.js";
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
+import { getGrokUsage } from "../grok/quota.js";
 import { executeGrokWebCookie } from "./grokWeb.js";
 import { metadata } from "./metadata.js";
 
@@ -16,6 +18,14 @@ export class GrokSubscriptionProvider extends OpenAiCompatibleProvider {
   public override readonly id = metadata.id;
   public override readonly name = metadata.name;
   public override readonly defaultFormat = metadata.format || "openai-responses";
+
+  public override supportsQuota(): boolean {
+    return true;
+  }
+
+  public async fetchQuota(context: ProviderUsageContext): Promise<RawProviderQuotaResult> {
+    return await getGrokUsage(context.account.rawApiKey, context.account.providerSpecificData);
+  }
 
   public override buildUrl(context: ProviderRequestContext): string {
     if (isGrokCookieSession(context)) {

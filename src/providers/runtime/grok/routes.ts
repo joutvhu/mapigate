@@ -224,7 +224,11 @@ export const grokOAuthHandler: ProviderOAuthHandler = {
     if (!token) return null;
     const res = await fetch(GROK_TOKEN_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+        "User-Agent": GROK_UA,
+      },
       body: new URLSearchParams({
         grant_type: "refresh_token",
         client_id: GROK_CLIENT_ID,

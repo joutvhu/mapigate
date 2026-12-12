@@ -57,6 +57,8 @@ const FALLBACK_QUOTA_ORDER_MAP: Record<string, string[]> = {
   grok: [
     "Session",
     "Weekly",
+    "Monthly",
+    "On-Demand",
     "Requests",
     "Tokens",
     "Balance",
@@ -64,6 +66,8 @@ const FALLBACK_QUOTA_ORDER_MAP: Record<string, string[]> = {
   "grok-cli": [
     "Session",
     "Weekly",
+    "Monthly",
+    "On-Demand",
     "Requests",
     "Tokens",
     "Balance",

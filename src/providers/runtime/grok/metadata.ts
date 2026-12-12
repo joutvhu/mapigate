@@ -4,6 +4,8 @@ export const metadata: ProviderRegistryItem = {
   quotaOrder: [
       "Session",
       "Weekly",
+      "Monthly",
+      "On-Demand",
       "Requests",
       "Tokens",
       "Balance"
