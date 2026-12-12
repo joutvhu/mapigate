@@ -10,6 +10,8 @@ import {
 } from "../src/core/usage/utils.js";
 import { QuotaService } from "../src/core/usage/quotaService.js";
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
+import { ProviderRegistry } from "../src/providers/core/registry.js";
+import { OpenAiCompatibleProvider } from "../src/providers/core/base/openAiProvider.js";
 import { getClaudeUsage, CLAUDE_REFRESH_INTERVAL_MS } from "../src/core/usage/handlers/claude.js";
 import { extractCredentials, isTokenExpired } from "../src/core/usage/tokenHelper.js";
 import {
@@ -1435,65 +1437,109 @@ test("Database Quota Persistence & SWR Instant Retrieval", async () => {
   const pId = "db_test_prov_" + Date.now();
   const accId = "db_test_acc_" + Date.now();
 
-  ProviderRepository.saveProvider({
-    id: pId,
-    name: "DB Test Provider",
-    baseUrl: "https://api.example.com",
-    format: "openai",
-    isActive: true,
-    priority: 1,
-    models: ["gpt-4o"],
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+  class MockQuotaProvider extends OpenAiCompatibleProvider {
+    public override supportsQuota(): boolean {
+      return true;
+    }
+  }
+  ProviderRegistry.register(new MockQuotaProvider({ id: pId, name: "DB Test Provider", format: "openai" }));
+
+  try {
+    ProviderRepository.saveProvider({
+      id: pId,
+      name: "DB Test Provider",
+      baseUrl: "https://api.example.com",
+      format: "openai",
+      isActive: true,
+      priority: 1,
+      models: ["gpt-4o"],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    ProviderRepository.addAccount({
+      id: accId,
+      providerId: pId,
+      name: "DB Account",
+      rawApiKey: "sk-test-db-key",
+    });
+
+    const quotaService = QuotaService.getInstance();
+
+    // 1. Persist mock quota to SQLite database
+    const mockPersistedResult = {
+      accountId: accId,
+      providerId: pId,
+      accountName: "DB Account",
+      plan: "Pro Plan",
+      isActive: true,
+      quotas: [
+        {
+          label: "Primary Window",
+          used: 10,
+          total: 100,
+          remainingPercentage: 90,
+          resetAt: Date.now() + 3600000,
+          resetInText: "1h 0m",
+        },
+      ],
+      lastFetchedAt: Date.now() - 5000,
+    };
+
+    ProviderRepository.updateCachedQuota(accId, JSON.stringify(mockPersistedResult), mockPersistedResult.lastFetchedAt);
+
+    // 2. getCachedQuotasForAllAccounts immediately returns from SQLite without network delay
+    const cachedList = quotaService.getCachedQuotasForAllAccounts();
+    const found = cachedList.find((c) => c.accountId === accId);
+    assert.ok(found);
+    assert.equal(found.plan, "Pro Plan");
+    assert.equal(found.quotas.length, 1);
+    assert.equal(found.quotas[0].label, "Primary Window");
+    assert.equal(found.quotas[0].remainingPercentage, 90);
+
+    // 3. fetchQuotaForAccount with force=false returns DB cached quota directly
+    const cachedDirect = await quotaService.fetchQuotaForAccount(accId, false);
+    assert.equal(cachedDirect.plan, "Pro Plan");
+    assert.equal(cachedDirect.quotas[0].label, "Primary Window");
+  } finally {
+    ProviderRegistry.unregister(pId);
+    ProviderRepository.deleteAccount(accId);
+    ProviderRepository.deleteProvider(pId);
+  }
+});
+
+test("QuotaService - excludes providers that do not support quota tracking", async () => {
+  const suffix = Date.now();
+  const ollamaAccId = `acc_ollama_local_${suffix}`;
+  const geminiAccId = `acc_gemini_studio_${suffix}`;
+
+  ProviderRepository.addAccount({
+    id: ollamaAccId,
+    providerId: "ollama-local",
+    name: "Local Ollama",
+    rawApiKey: "",
   });
 
   ProviderRepository.addAccount({
-    id: accId,
-    providerId: pId,
-    name: "DB Account",
-    rawApiKey: "sk-test-db-key",
+    id: geminiAccId,
+    providerId: "gemini",
+    name: "AI Studio Key",
+    rawApiKey: "AIzaFakeKey",
   });
 
-  const quotaService = QuotaService.getInstance();
+  try {
+    const quotaService = QuotaService.getInstance();
+    const cached = quotaService.getCachedQuotasForAllAccounts();
+    assert.equal(cached.some((c) => c.accountId === ollamaAccId), false);
+    assert.equal(cached.some((c) => c.accountId === geminiAccId), false);
 
-  // 1. Persist mock quota to SQLite database
-  const mockPersistedResult = {
-    accountId: accId,
-    providerId: pId,
-    accountName: "DB Account",
-    plan: "Pro Plan",
-    isActive: true,
-    quotas: [
-      {
-        label: "Primary Window",
-        used: 10,
-        total: 100,
-        remainingPercentage: 90,
-        resetAt: Date.now() + 3600000,
-        resetInText: "1h 0m",
-      },
-    ],
-    lastFetchedAt: Date.now() - 5000,
-  };
-
-  ProviderRepository.updateCachedQuota(accId, JSON.stringify(mockPersistedResult), mockPersistedResult.lastFetchedAt);
-
-  // 2. getCachedQuotasForAllAccounts immediately returns from SQLite without network delay
-  const cachedList = quotaService.getCachedQuotasForAllAccounts();
-  const found = cachedList.find((c) => c.accountId === accId);
-  assert.ok(found);
-  assert.equal(found.plan, "Pro Plan");
-  assert.equal(found.quotas.length, 1);
-  assert.equal(found.quotas[0].label, "Primary Window");
-  assert.equal(found.quotas[0].remainingPercentage, 90);
-
-  // 3. fetchQuotaForAccount with force=false returns DB cached quota directly
-  const cachedDirect = await quotaService.fetchQuotaForAccount(accId, false);
-  assert.equal(cachedDirect.plan, "Pro Plan");
-  assert.equal(cachedDirect.quotas[0].label, "Primary Window");
-
-  ProviderRepository.deleteAccount(accId);
-  ProviderRepository.deleteProvider(pId);
+    const fetched = await quotaService.fetchQuotaForAllAccounts(false);
+    assert.equal(fetched.some((c) => c.accountId === ollamaAccId), false);
+    assert.equal(fetched.some((c) => c.accountId === geminiAccId), false);
+  } finally {
+    ProviderRepository.deleteAccount(ollamaAccId);
+    ProviderRepository.deleteAccount(geminiAccId);
+  }
 });
 
 test("tokenHelper - extracts GitHub OAuth token when wrapped in JSON accessToken", () => {

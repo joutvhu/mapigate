@@ -28,7 +28,10 @@ export const QuotaTab: React.FC<QuotaTabProps> = ({
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          return parsed.filter(
+            (acc: AccountQuotaResult) =>
+              !acc?.message?.startsWith("Quota tracking is not supported for provider ")
+          );
         }
       }
     } catch {}

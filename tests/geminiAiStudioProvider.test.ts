@@ -20,7 +20,7 @@ describe("Google Gemini (AI Studio) & Gemini CLI Providers Separation", () => {
     const providerInstance = new GeminiProvider();
     assert.equal(providerInstance.id, "gemini");
     assert.equal(providerInstance.defaultFormat, "openai");
-    assert.equal(providerInstance.supportsQuota(), true);
+    assert.equal(providerInstance.supportsQuota(), false);
   });
 
   it("gemini provider constructs proper OpenAI chat completions upstream URL", () => {

@@ -1,4 +1,5 @@
 import { ProviderRepository } from "../../storage/repositories/providerRepo.js";
+import { ProviderRegistry } from "../../providers/core/registry.js";
 import type { AccountQuotaResult, NormalizedQuotaItem } from "./types.js";
 import { formatResetTime, parseResetTime, sortNormalizedQuotas } from "./utils.js";
 import { ensureFreshCredentials } from "./tokenHelper.js";
@@ -347,10 +348,24 @@ export class QuotaService {
   }
 
   /**
-   * Immediately returns all cached quota results from SQLite / memory for all accounts without waiting for network.
+   * Checks whether the provider supports quota tracking.
+   */
+  private isQuotaSupported(providerId: string): boolean {
+    try {
+      const provider = ProviderRegistry.get(providerId);
+      return Boolean(provider?.supportsQuota());
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Immediately returns all cached quota results from SQLite / memory for quota-capable accounts without waiting for network.
    */
   public getCachedQuotasForAllAccounts(): AccountQuotaResult[] {
-    const accounts = ProviderRepository.getAllAccounts();
+    const accounts = ProviderRepository.getAllAccounts().filter((acc) =>
+      this.isQuotaSupported(acc.providerId)
+    );
     return accounts.map((acc, idx) => {
       const memoryHit = this.cache.get(acc.id);
       if (memoryHit?.data) {
@@ -389,11 +404,13 @@ export class QuotaService {
   }
 
   /**
-   * Fetches quotas for all accounts in SQLite with isolated error boundaries.
+   * Fetches quotas for all quota-capable accounts in SQLite with isolated error boundaries.
    * If force=false and cached results exist, returns them immediately (0ms) and revalidates in the background.
    */
   public async fetchQuotaForAllAccounts(force = false): Promise<AccountQuotaResult[]> {
-    const accounts = ProviderRepository.getAllAccounts();
+    const accounts = ProviderRepository.getAllAccounts().filter((acc) =>
+      this.isQuotaSupported(acc.providerId)
+    );
     if (accounts.length === 0) return [];
 
     // Stale-While-Revalidate: return SQLite cached results immediately if available

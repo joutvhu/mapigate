@@ -1,5 +1,4 @@
 import { OpenAiCompatibleProvider } from "../../core/base/openAiProvider.js";
-import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
 import type { ProviderProbeContext, ProviderProbeResult, ProviderRequestContext } from "../../core/types.js";
 import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor.js";
 import { sanitizeSchemaForGemini } from "../../../core/adapters/helpers/toolSchemaNormalize.js";
@@ -86,10 +85,6 @@ export class GeminiProvider extends OpenAiCompatibleProvider {
   public override readonly name = "Google AI Studio";
   public override readonly defaultFormat = "openai";
 
-  public override supportsQuota(): boolean {
-    return true;
-  }
-
   public override transformRequestBody(context: ProviderRequestContext): any {
     const converted = super.transformRequestBody(context);
     return sanitizeGeminiOpenAiPayload(converted);
@@ -108,17 +103,6 @@ export class GeminiProvider extends OpenAiCompatibleProvider {
       return `${cleanBase}/chat/completions`;
     }
     return super.buildUrl(context);
-  }
-
-  public async fetchQuota(context: ProviderUsageContext): Promise<RawProviderQuotaResult> {
-    const key = (context.account.rawApiKey || "").trim();
-    if (!key) {
-      return { plan: "Free Tier", message: "Google AI Studio API key not configured." };
-    }
-    return {
-      plan: "Google AI Studio",
-      message: "API key connected. Quota limits follow Google AI Studio tier (viewable at aistudio.google.com).",
-    };
   }
 
   public override async probeModels(context: ProviderProbeContext): Promise<ProviderProbeResult | null> {
