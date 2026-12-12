@@ -439,6 +439,59 @@ test("pricing - resolves known and pattern-matched model pricing", () => {
   assert.ok(senseNova);
   assert.equal(senseNova.input, 1.0);
   assert.equal(senseNova.output, 4.0);
+
+  // xAI Grok pricing
+  const grok47 = getPricingForModel("grok", "grok-4.7");
+  assert.ok(grok47);
+  assert.equal(grok47.input, 2.00);
+  assert.equal(grok47.cached, 0.50);
+  assert.equal(grok47.output, 6.00);
+  assert.equal(grok47.longContext?.threshold, 200_000);
+  assert.equal(grok47.longContext?.input, 4.00);
+  assert.equal(grok47.longContext?.cached, 1.00);
+  assert.equal(grok47.longContext?.output, 12.00);
+
+  const grok47Fast = getPricingForModel("grok-cli", "grok-4.7-fast");
+  assert.ok(grok47Fast);
+  assert.equal(grok47Fast.input, 4.00);
+  assert.equal(grok47Fast.cached, 1.00);
+  assert.equal(grok47Fast.output, 12.00);
+  assert.equal(grok47Fast.longContext?.input, 6.00);
+  assert.equal(grok47Fast.longContext?.cached, 1.50);
+  assert.equal(grok47Fast.longContext?.output, 18.00);
+
+  const grok46 = getPricingForModel("bedrock-xai", "us.xai.grok-4.6");
+  assert.ok(grok46);
+  assert.equal(grok46.input, 2.00);
+  assert.equal(grok46.cached, 0.50);
+  assert.equal(grok46.output, 6.00);
+
+  const grok45 = getPricingForModel("grok-cli", "grok-4.5-high");
+  assert.ok(grok45);
+  assert.equal(grok45.input, 2.00);
+  assert.equal(grok45.cached, 0.30);
+  assert.equal(grok45.output, 6.00);
+
+  const grok43 = getPricingForModel("bazaarlink", "grok-4-3");
+  assert.ok(grok43);
+  assert.equal(grok43.input, 1.25);
+  assert.equal(grok43.cached, 0.20);
+  assert.equal(grok43.output, 2.50);
+
+  const grok420 = getPricingForModel("grok", "grok-4.20-0309-reasoning");
+  assert.ok(grok420);
+  assert.equal(grok420.input, 1.25);
+  assert.equal(grok420.cached, 0.20);
+  assert.equal(grok420.output, 2.50);
+  assert.equal(grok420.longContext?.input, 2.50);
+  assert.equal(grok420.longContext?.cached, 0.40);
+  assert.equal(grok420.longContext?.output, 5.00);
+
+  const grokBuild01 = getPricingForModel("opencode-zen", "grok-build-0.1");
+  assert.ok(grokBuild01);
+  assert.equal(grokBuild01.input, 1.00);
+  assert.equal(grokBuild01.cached, 0.20);
+  assert.equal(grokBuild01.output, 2.00);
 });
 
 test("pricing - calculates token cost accurately with caching and reasoning tiers", () => {
@@ -465,6 +518,31 @@ test("pricing - calculates token cost accurately with caching and reasoning tier
   assert.equal(formatCost(3013.5), "$3,013.50");
   assert.equal(formatCost(1234567.89), "$1,234,567.89");
   assert.equal(formatCost(1000000000.5), "$1,000,000,000.50");
+
+  // Grok standard (< 200k) vs long-context (>= 200k)
+  const grokStdCost = calculateCostFromTokens(
+    { promptTokens: 100_000, cachedTokens: 20_000, completionTokens: 10_000 },
+    "grok-4.7",
+    "grok"
+  );
+  // 80k * 2.00/1M + 20k * 0.50/1M + 10k * 6.00/1M = 0.16 + 0.01 + 0.06 = 0.23
+  assert.equal(grokStdCost, 0.23);
+
+  const grokLongCost = calculateCostFromTokens(
+    { promptTokens: 250_000, cachedTokens: 50_000, completionTokens: 10_000 },
+    "grok-4.7",
+    "grok"
+  );
+  // 200k * 4.00/1M + 50k * 1.00/1M + 10k * 12.00/1M = 0.80 + 0.05 + 0.12 = 0.97
+  assert.equal(grokLongCost, 0.97);
+
+  const grok47FastLongCost = calculateCostFromTokens(
+    { promptTokens: 200_000, cachedTokens: 0, completionTokens: 100_000 },
+    "grok-4.7-fast",
+    "grok-cli"
+  );
+  // 200k * 6.00/1M + 100k * 18.00/1M = 1.20 + 1.80 = 3.00
+  assert.equal(grok47FastLongCost, 3.0);
 });
 
 test("usageRepo - tracks and clears active pending requests", () => {

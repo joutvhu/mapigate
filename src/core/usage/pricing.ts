@@ -1,12 +1,22 @@
 // Pricing rates for AI models in $/1M tokens
 import { normalizeModelCompareKey } from "../../shared/utils/modelUtils.js";
 
+export interface LongContextPricingRates {
+  threshold: number;
+  input: number;
+  output: number;
+  cached: number;
+  reasoning?: number;
+  cache_creation?: number;
+}
+
 export interface ModelPricingRates {
   input: number;
   output: number;
   cached: number;
   reasoning?: number;
   cache_creation?: number;
+  longContext?: LongContextPricingRates;
 }
 
 export const ZERO_PRICING: ModelPricingRates = {
@@ -274,9 +284,26 @@ export const MODEL_PRICING: Record<string, ModelPricingRates> = {
   "nova-pro":                     { input: 0.80,  output: 3.20,  cached: 0.20,    reasoning: 3.20,  cache_creation: 0    },
   "nova-lite":                    { input: 0.06,  output: 0.24,  cached: 0.015,   reasoning: 0.24,  cache_creation: 0    },
   "nova-micro":                   { input: 0.035, output: 0.14,  cached: 0.00875, reasoning: 0.14,  cache_creation: 0    },
+
+  // === xAI / Grok (long-context kicks in at 200k+ prompt tokens; us.api.x.ai/v1 = 1.1x; priority = 2x) ===
+  // Media API (non-token): Image 2.0 ($0.01/input img, from $0.04/gen img); Video 1.5 ($0.01/input img, from $0.08/s); Video 1.5 Lite ($0.01/input img, from $0.02/s)
+  "grok-4.7":                     { input: 2.00, output: 6.00,  cached: 0.50, reasoning: 6.00,  cache_creation: 2.00, longContext: { threshold: 200_000, input: 4.00, output: 12.00, cached: 1.00, reasoning: 12.00, cache_creation: 4.00 } },
+  "grok-4.7-fast":                { input: 4.00, output: 12.00, cached: 1.00, reasoning: 12.00, cache_creation: 4.00, longContext: { threshold: 200_000, input: 6.00, output: 18.00, cached: 1.50, reasoning: 18.00, cache_creation: 6.00 } },
+  "grok-4.6":                     { input: 2.00, output: 6.00,  cached: 0.50, reasoning: 6.00,  cache_creation: 2.00, longContext: { threshold: 200_000, input: 4.00, output: 12.00, cached: 1.00, reasoning: 12.00, cache_creation: 4.00 } },
+  "grok-4.5":                     { input: 2.00, output: 6.00,  cached: 0.30, reasoning: 6.00,  cache_creation: 2.00, longContext: { threshold: 200_000, input: 4.00, output: 12.00, cached: 0.60, reasoning: 12.00, cache_creation: 4.00 } },
+  "grok-4.3":                     { input: 1.25, output: 2.50,  cached: 0.20, reasoning: 2.50,  cache_creation: 1.25, longContext: { threshold: 200_000, input: 2.50, output: 5.00,  cached: 0.40, reasoning: 5.00,  cache_creation: 2.50 } },
+  "grok-4.20":                    { input: 1.25, output: 2.50,  cached: 0.20, reasoning: 2.50,  cache_creation: 1.25, longContext: { threshold: 200_000, input: 2.50, output: 5.00,  cached: 0.40, reasoning: 5.00,  cache_creation: 2.50 } },
+  "grok-build-0.1":               { input: 1.00, output: 2.00,  cached: 0.20, reasoning: 2.00,  cache_creation: 1.00 },
+  "grok-build":                   { input: 1.00, output: 2.00,  cached: 0.20, reasoning: 2.00,  cache_creation: 1.00 },
 };
 
 export const PATTERN_PRICING: Array<{ pattern: RegExp; pricing: ModelPricingRates }> = [
+  { pattern: /grok-4[.-]7.*fast/i,         pricing: { input: 4.00, output: 12.00, cached: 1.00, reasoning: 12.00, cache_creation: 4.00, longContext: { threshold: 200_000, input: 6.00, output: 18.00, cached: 1.50, reasoning: 18.00, cache_creation: 6.00 } } },
+  { pattern: /grok-4[.-]7/i,               pricing: { input: 2.00, output: 6.00,  cached: 0.50, reasoning: 6.00,  cache_creation: 2.00, longContext: { threshold: 200_000, input: 4.00, output: 12.00, cached: 1.00, reasoning: 12.00, cache_creation: 4.00 } } },
+  { pattern: /grok-4[.-]6/i,               pricing: { input: 2.00, output: 6.00,  cached: 0.50, reasoning: 6.00,  cache_creation: 2.00, longContext: { threshold: 200_000, input: 4.00, output: 12.00, cached: 1.00, reasoning: 12.00, cache_creation: 4.00 } } },
+  { pattern: /grok-4[.-]5/i,               pricing: { input: 2.00, output: 6.00,  cached: 0.30, reasoning: 6.00,  cache_creation: 2.00, longContext: { threshold: 200_000, input: 4.00, output: 12.00, cached: 0.60, reasoning: 12.00, cache_creation: 4.00 } } },
+  { pattern: /grok-4[.-](3|20)/i,          pricing: { input: 1.25, output: 2.50,  cached: 0.20, reasoning: 2.50,  cache_creation: 1.25, longContext: { threshold: 200_000, input: 2.50, output: 5.00,  cached: 0.40, reasoning: 5.00,  cache_creation: 2.50 } } },
+  { pattern: /grok-build/i,                pricing: { input: 1.00, output: 2.00,  cached: 0.20, reasoning: 2.00,  cache_creation: 1.00 } },
   { pattern: /(?:^|[/.:-])ergo(?:[.-]1(?:[.-]0)?)?(?:$|[/.:-])/i, pricing: { input: 1.00,  output: 3.00,  cached: 0.03,    reasoning: 3.00,  cache_creation: 1.25 } },
   { pattern: /(?:^|[/.:-])nova-2[.-]pro/i,                          pricing: { input: 1.25,  output: 10.00, cached: 0.3125,  reasoning: 10.00, cache_creation: 0    } },
   { pattern: /(?:^|[/.:-])nova-2[.-]lite/i,                         pricing: { input: 0.30,  output: 2.50,  cached: 0.075,   reasoning: 2.50,  cache_creation: 0    } },
@@ -450,21 +477,25 @@ export function calculateCostFromTokens(
 
   // promptTokens is cache-inclusive; subtract cached and cacheCreation tokens to avoid double billing
   const nonCachedInput = Math.max(0, inputTokens - cachedTokens - cacheCreationTokens);
+  const activeRates =
+    pricing.longContext && inputTokens >= pricing.longContext.threshold
+      ? pricing.longContext
+      : pricing;
 
   let cost = 0;
-  cost += nonCachedInput * (pricing.input / 1_000_000);
+  cost += nonCachedInput * (activeRates.input / 1_000_000);
   if (cachedTokens > 0) {
-    cost += cachedTokens * (pricing.cached / 1_000_000);
+    cost += cachedTokens * (activeRates.cached / 1_000_000);
   }
   if (cacheCreationTokens > 0) {
-    cost += cacheCreationTokens * ((pricing.cache_creation ?? pricing.input) / 1_000_000);
+    cost += cacheCreationTokens * ((activeRates.cache_creation ?? activeRates.input) / 1_000_000);
   }
-  const nonReasoningOutput = pricing.reasoning
+  const nonReasoningOutput = activeRates.reasoning
     ? Math.max(0, outputTokens - reasoningTokens)
     : outputTokens;
-  cost += nonReasoningOutput * (pricing.output / 1_000_000);
-  if (reasoningTokens > 0 && pricing.reasoning) {
-    cost += reasoningTokens * (pricing.reasoning / 1_000_000);
+  cost += nonReasoningOutput * (activeRates.output / 1_000_000);
+  if (reasoningTokens > 0 && activeRates.reasoning) {
+    cost += reasoningTokens * (activeRates.reasoning / 1_000_000);
   }
 
   return Number(cost.toFixed(6));
