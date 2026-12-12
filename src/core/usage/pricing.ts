@@ -138,6 +138,7 @@ export const MODEL_PRICING: Record<string, ModelPricingRates> = {
   "claude-3-haiku":               { input: 0.25,  output: 1.25,  cached: 0.025, reasoning: 1.25,   cache_creation: 0.3125 },
 
   // === OpenAI / GPT (per https://developers.openai.com/api/docs/pricing) ===
+  "gpt-6.3-astra":                { input: 8.00,  output: 40.00,  cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00  },
   "gpt-6.2-astra":                { input: 8.00,  output: 40.00,  cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00  },
   "gpt-6.2-astra-law":            { input: 8.00,  output: 40.00,  cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00  },
   "gpt-6.2-astra-healthcare":     { input: 8.00,  output: 40.00,  cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00  },
@@ -329,6 +330,7 @@ export const PATTERN_PRICING: Array<{ pattern: RegExp; pricing: ModelPricingRate
   { pattern: /deepseek.*v4/i,              pricing: { input: 0.14,  output: 0.28,  cached: 0.014, reasoning: 0.28,   cache_creation: 0.14  } },
   { pattern: /deepseek.*reason/i,          pricing: { input: 0.55,  output: 2.19,  cached: 0.14,  reasoning: 2.19,   cache_creation: 0.55  } },
   { pattern: /deepseek/i,                  pricing: { input: 0.14,  output: 0.28,  cached: 0.014, reasoning: 0.28,   cache_creation: 0.14  } },
+  { pattern: /gpt-6[.-]3.*astra/i,         pricing: { input: 8.00,  output: 40.00,  cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00  } },
   { pattern: /gpt-6[.-]2.*astra/i,         pricing: { input: 8.00,  output: 40.00,  cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00  } },
   { pattern: /gpt-6[.-]2.*sol/i,           pricing: { input: 2.00,  output: 10.00,  cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50   } },
   { pattern: /gpt-6.*cyber/i,              pricing: { input: 20.00, output: 100.00, cached: 2.00,  reasoning: 100.00, cache_creation: 25.00  } },

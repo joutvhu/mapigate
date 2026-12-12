@@ -132,6 +132,9 @@ function resolveCapabilitiesForModelInternal(provider: string | null | undefined
     }
     if (step1SupportedEfforts && !normalized.supportedEfforts) {
       res.supportedEfforts = step1SupportedEfforts;
+      if (normalized.reasoning === undefined && res.thinkingFormat === null && !res.reasoning) {
+        res.reasoning = true;
+      }
     }
     if (!res.vision && looksLikeVisionModel(cleanEffortModel)) res.vision = true;
     return res;

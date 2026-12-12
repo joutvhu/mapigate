@@ -231,6 +231,13 @@ test("pricing - resolves known and pattern-matched model pricing", () => {
   assert.equal(gpt6Terra.output, 5.0);
   assert.equal(gpt6Terra.cached, 0.05);
 
+  const gpt63Astra = getPricingForModel("codex", "codex/gpt-6.3-astra-high");
+  assert.ok(gpt63Astra);
+  assert.equal(gpt63Astra.input, 8.0);
+  assert.equal(gpt63Astra.output, 40.0);
+  assert.equal(gpt63Astra.cached, 0.4);
+  assert.equal(gpt63Astra.cache_creation, 10.0);
+
   const gpt62Astra = getPricingForModel("codex", "codex/gpt-6.2-astra-high");
   assert.ok(gpt62Astra);
   assert.equal(gpt62Astra.input, 8.0);

@@ -20,6 +20,7 @@ test("OpenAI Codex Unified Provider - Merged App-Server and Aliases Resolution",
   assert.ok(codexMetadata.baseUrls.includes("codex-app-server://cli/websocket"));
 
   // 3. Models verification
+  assert.ok(codexMetadata.models.some((m) => m.id === "gpt-6.3-astra"));
   assert.ok(codexMetadata.models.some((m) => m.id === "gpt-6.2-sol"));
   assert.ok(codexMetadata.models.some((m) => m.id === "gpt-6.2-astra"));
   assert.ok(codexMetadata.models.some((m) => m.id === "gpt-6.1-terra"));
@@ -34,6 +35,7 @@ test("OpenAI Codex Unified Provider - Merged App-Server and Aliases Resolution",
   const contextOf = (id: string) => codexMetadata.models.find((m) => m.id === id)?.contextLength;
   assert.equal(contextOf("gpt-daybreak-red-latest"), 372000);
   for (const id of [
+    "gpt-6.3-astra",
     "gpt-6-astra",
     "gpt-6-sol",
     "gpt-6-luna",

@@ -83,6 +83,7 @@ test("ModelDictionary - new generation models resolution (GPT-6, GPT-5, GLM-5, D
   assert.equal(resolveModelDisplayName("claude-sonnet-4-5"), "Claude Sonnet 4.5");
 
   // GPT-6 & GPT-5 & Codex
+  assert.equal(resolveModelDisplayName("gpt-6.3-astra"), "GPT-6.3 Astra");
   assert.equal(resolveModelDisplayName("gpt-6.1-sol"), "GPT-6.1 Sol");
   assert.equal(resolveModelDisplayName("gpt-6-astra"), "GPT-6.0 Astra");
   assert.equal(resolveModelDisplayName("gpt-5.6-sol"), "GPT-5.6 Sol");

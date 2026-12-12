@@ -102,11 +102,39 @@ test("Capabilities - getCapabilitiesForModel accurately classifies models", () =
   assert.equal(dsFree.contextWindow, 330000);
   assert.equal(dsFree.maxOutput, 128000);
 
-  // Codex gpt-6.1-terra
+  // Codex gpt-6.3-astra (272k in Codex, 1050k on OpenAI API) & gpt-6.1-terra
+  const astra63 = getCapabilitiesForModel("codex", "gpt-6.3-astra");
+  assert.equal(astra63.contextWindow, 272000);
+  assert.equal(astra63.maxOutput, 128000);
+  assert.equal(astra63.vision, true);
+  assert.equal(astra63.audioInput, true);
+  assert.equal(astra63.reasoning, true);
+  assert.deepEqual(astra63.supportedEfforts, ["low", "medium", "high", "xhigh", "max"]);
+
+  const astra63OpenAi = getCapabilitiesForModel("openai", "gpt-6.3-astra");
+  assert.equal(astra63OpenAi.contextWindow, 1050000);
+  assert.equal(astra63OpenAi.maxOutput, 128000);
+  assert.equal(astra63OpenAi.audioInput, true);
+
   const terra = getCapabilitiesForModel("codex", "gpt-6.1-terra");
   assert.equal(terra.contextWindow, 500000);
   assert.equal(terra.maxOutput, 128000);
   assert.equal(terra.reasoning, true);
+
+  // OpenAI API GPT-6 / GPT-5.4-5.6 / GPT-4.1 context windows vs Codex overrides
+  assert.equal(getCapabilitiesForModel("openai", "gpt-6.2-sol").contextWindow, 1050000);
+  assert.equal(getCapabilitiesForModel("codex", "gpt-6.2-sol").contextWindow, 500000);
+  assert.equal(getCapabilitiesForModel("openai", "gpt-6.2-astra").contextWindow, 1050000);
+  assert.equal(getCapabilitiesForModel("codex", "gpt-6.2-astra").contextWindow, 272000);
+  assert.equal(getCapabilitiesForModel("openai", "gpt-6.1-terra").contextWindow, 1050000);
+  assert.equal(getCapabilitiesForModel("openai", "gpt-5.6-sol").contextWindow, 1050000);
+  assert.equal(getCapabilitiesForModel("codex", "gpt-5.6-sol").contextWindow, 272000);
+  assert.equal(getCapabilitiesForModel("openai", "gpt-5.5").contextWindow, 1050000);
+  assert.equal(getCapabilitiesForModel("openai", "gpt-5.4").contextWindow, 1050000);
+  assert.equal(getCapabilitiesForModel("openai", "gpt-5.4-mini").contextWindow, 400000);
+  assert.equal(getCapabilitiesForModel("openai", "gpt-5.4-nano").contextWindow, 400000);
+  assert.equal(getCapabilitiesForModel("openai", "gpt-5.2").contextWindow, 400000);
+  assert.equal(getCapabilitiesForModel("openai", "gpt-4.1").contextWindow, 1047576);
 
   // Claude 5.5 dotted IDs parity
   const opusDotted = getCapabilitiesForModel("github", "claude-opus-5.5");
