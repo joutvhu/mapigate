@@ -6,7 +6,14 @@ import { DatabaseSync } from "node:sqlite";
 import type { Router } from "express";
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
 import { OAuthHandlerRegistry } from "../../core/oauthRegistry.js";
-import type { ProviderOAuthHandler, IdeAutoImportResult } from "../../core/oauthTypes.js";
+import type {
+  ProviderOAuthHandler,
+  IdeAutoImportResult,
+  OAuthRefreshTokenParams,
+  OAuthRefreshTokenResult,
+} from "../../core/oauthTypes.js";
+import { parseJwtPayload } from "../../../shared/utils/jwt.js";
+import { isCursorSafeStorageValue, resolveCursorAccessToken } from "./cursorSafeStorage.js";
 
 export function getCursorCandidatePaths(): string[] {
   const home = os.homedir();
@@ -36,7 +43,11 @@ export function getCursorCandidatePaths(): string[] {
   ];
 }
 
-export function extractCursorTokens(dbPath: string): { accessToken: string | null; machineId: string | null } {
+export function extractCursorTokens(dbPath: string): {
+  accessToken: string | null;
+  machineId: string | null;
+  email: string | null;
+} {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const query = (key: string): string | null => {
@@ -77,12 +88,23 @@ export function extractCursorTokens(dbPath: string): { accessToken: string | nul
       }
     }
 
-    return { accessToken, machineId };
+    const email = normalize(query("cursorAuth/cachedEmail"));
+
+    return { accessToken, machineId, email };
   } finally {
     try {
       db.close();
     } catch {}
   }
+}
+
+function extractCursorJwtMeta(token: string): { expiresAt?: number; email?: string } {
+  const clean = token.includes("::") ? token.split("::")[1] : token;
+  const payload = parseJwtPayload<{ exp?: number; email?: string }>(clean);
+  if (!payload) return {};
+  const expiresAt = typeof payload.exp === "number" && Number.isFinite(payload.exp) ? payload.exp * 1000 : undefined;
+  const email = typeof payload.email === "string" && payload.email.trim() ? payload.email.trim() : undefined;
+  return { expiresAt, email };
 }
 
 export async function autoImport(): Promise<IdeAutoImportResult> {
@@ -112,10 +134,21 @@ export async function autoImport(): Promise<IdeAutoImportResult> {
       };
     }
 
+    let accessToken: string;
+    try {
+      accessToken = await resolveCursorAccessToken(tokens.accessToken, { dbPath: foundDbPath });
+    } catch (decryptErr: any) {
+      return {
+        found: false,
+        error: `Found encrypted Cursor token (${tokens.accessToken.slice(0, 24)}...) in state.vscdb, but could not decrypt it: ${decryptErr?.message || String(decryptErr)}`,
+      };
+    }
+
     return {
       found: true,
-      accessToken: tokens.accessToken,
+      accessToken,
       machineId: tokens.machineId || "desktop-cursor-client",
+      ...(tokens.email ? { email: tokens.email } : {}),
     };
   } catch (err: any) {
     return {
@@ -130,10 +163,22 @@ export async function importAccount(params: {
   machineId?: string;
   name?: string;
 }): Promise<{ success: boolean; id?: string; name?: string; error?: string }> {
-  if (!params.accessToken) {
+  const rawToken = typeof params.accessToken === "string" ? params.accessToken.trim() : "";
+  if (!rawToken) {
     return { success: false, error: "Access token is required" };
   }
 
+  let resolvedToken: string;
+  try {
+    resolvedToken = await resolveCursorAccessToken(rawToken);
+  } catch (err: any) {
+    return {
+      success: false,
+      error: `Failed to decrypt Cursor safe-storage access token: ${err?.message || String(err)}`,
+    };
+  }
+
+  const jwtMeta = extractCursorJwtMeta(resolvedToken);
   ProviderRepository.ensureProviderExists("cursor");
   const accountId = `acc_${crypto.randomUUID().slice(0, 8)}`;
   const accountName = params.name || "Cursor Desktop Account";
@@ -142,20 +187,73 @@ export async function importAccount(params: {
     id: accountId,
     providerId: "cursor",
     name: accountName,
-    rawApiKey: params.accessToken,
+    rawApiKey: resolvedToken,
     providerSpecificData: {
-      accessToken: params.accessToken,
+      accessToken: resolvedToken,
       machineId: params.machineId || "desktop-cursor-client",
+      ...(jwtMeta.expiresAt ? { expiresAt: jwtMeta.expiresAt } : {}),
+      ...(jwtMeta.email ? { email: jwtMeta.email } : {}),
     },
   });
 
   return { success: true, id: accountId, name: accountName };
 }
 
+export async function refreshCursorToken(
+  params: OAuthRefreshTokenParams
+): Promise<OAuthRefreshTokenResult | null> {
+  const rawCandidate = String(
+    params.rawApiKey || params.providerSpecificData?.accessToken || ""
+  ).trim();
+
+  if (isCursorSafeStorageValue(rawCandidate)) {
+    try {
+      const decrypted = await resolveCursorAccessToken(rawCandidate);
+      const jwtMeta = extractCursorJwtMeta(decrypted);
+      if (decrypted && (!jwtMeta.expiresAt || jwtMeta.expiresAt > Date.now() + 60_000)) {
+        const expiresAt = jwtMeta.expiresAt || Date.now() + 86400 * 1000;
+        return {
+          accessToken: decrypted,
+          expiresAt,
+          expiresIn: Math.max(60, Math.floor((expiresAt - Date.now()) / 1000)),
+          providerSpecificData: {
+            ...(params.providerSpecificData || {}),
+            accessToken: decrypted,
+            expiresAt,
+          },
+        };
+      }
+    } catch {
+      // Fall through to re-importing from local Cursor IDE database
+    }
+  }
+
+  const imported = await autoImport();
+  if (!imported.found || !imported.accessToken) {
+    return null;
+  }
+
+  const jwtMeta = extractCursorJwtMeta(imported.accessToken);
+  const expiresAt = jwtMeta.expiresAt || Date.now() + 86400 * 1000;
+  return {
+    accessToken: imported.accessToken,
+    expiresAt,
+    expiresIn: Math.max(60, Math.floor((expiresAt - Date.now()) / 1000)),
+    providerSpecificData: {
+      ...(params.providerSpecificData || {}),
+      accessToken: imported.accessToken,
+      machineId: imported.machineId || params.providerSpecificData?.machineId || "desktop-cursor-client",
+      expiresAt,
+      ...(jwtMeta.email || imported.email ? { email: jwtMeta.email || imported.email } : {}),
+    },
+  };
+}
+
 export const cursorOAuthHandler: ProviderOAuthHandler = {
   id: "cursor",
   autoImport,
   importAccount,
+  refreshToken: refreshCursorToken,
 };
 
 export function registerRoutes(router: Router): void {

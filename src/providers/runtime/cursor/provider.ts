@@ -9,6 +9,7 @@ import type {
 import { metadata } from "./metadata.js";
 import { executeCursor } from "./executor.js";
 import { fetchCursorCatalog } from "./cursorModels.js";
+import { resolveCursorAccessToken } from "./cursorSafeStorage.js";
 
 export class CursorProvider extends OpenAiCompatibleProvider {
   public override readonly id = metadata.id;
@@ -31,7 +32,17 @@ export class CursorProvider extends OpenAiCompatibleProvider {
       };
     }
 
-    const cleanToken = rawToken.includes("::") ? rawToken.split("::")[1] : rawToken;
+    let resolvedToken: string;
+    try {
+      resolvedToken = await resolveCursorAccessToken(rawToken);
+    } catch (err: any) {
+      return {
+        success: false,
+        error: `Cursor safe-storage token decryption failed: ${err?.message || String(err)}`,
+      };
+    }
+
+    const cleanToken = resolvedToken.includes("::") ? resolvedToken.split("::")[1] : resolvedToken;
     const psd = (context.account?.providerSpecificData || context.providerSpecificData || {}) as Record<string, any>;
     const machineId = psd.machineId || undefined;
     const timeoutMs = context.timeoutMs || 10_000;

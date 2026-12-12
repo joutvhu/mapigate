@@ -7,3 +7,4 @@ export * from "./cursorProtobuf.js";
 export * from "./cursorModels.js";
 export * from "./cursorStreamer.js";
 export * from "./executor.js";
+export * from "./cursorSafeStorage.js";

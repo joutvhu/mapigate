@@ -40,6 +40,17 @@ import {
 } from "../src/providers/runtime/cursor/cursorModels.js";
 import { CursorProvider } from "../src/providers/runtime/cursor/provider.js";
 import { AnthropicAdapter } from "../src/core/adapters/anthropicAdapter.js";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  CURSOR_SAFE_STORAGE_PREFIX,
+  isCursorSafeStorageValue,
+  decryptCursorSafeStorage,
+  resolveCursorAccessToken,
+  clearCursorMasterKeyCache,
+} from "../src/providers/runtime/cursor/cursorSafeStorage.js";
 
 test("Cursor Checksum - Hashing and Session ID generation", () => {
   const hash = generateHashed64Hex("test-token");
@@ -270,5 +281,98 @@ test("Cursor Streamer - Anthropic stream finalization closes unclosed blocks", (
   assert.ok(Array.isArray(finalEvents));
   assert.ok(finalEvents.length > 0);
   assert.ok(finalEvents.some((ev) => ev.includes("content_block_stop") || ev.includes("message_delta") || ev.includes("message_stop")));
+});
+
+test("Cursor SafeStorage - Windows v10 AES-256-GCM decryption and passthrough", async () => {
+  clearCursorMasterKeyCache();
+  const plainToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mock_cursor_payload.sig";
+  assert.equal(isCursorSafeStorageValue(plainToken), false);
+  assert.equal(await resolveCursorAccessToken(plainToken), plainToken);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cursor-ss-win-"));
+  try {
+    const masterKey = crypto.randomBytes(32);
+    const wrappedDpapiBlob = Buffer.concat([
+      Buffer.from("DPAPI", "latin1"),
+      Buffer.from("mock-dpapi-wrapped-key", "utf8"),
+    ]);
+    const localStatePath = path.join(tmpDir, "Local State");
+    fs.writeFileSync(
+      localStatePath,
+      JSON.stringify({ os_crypt: { encrypted_key: wrappedDpapiBlob.toString("base64") } }),
+      "utf8"
+    );
+
+    const dbDir = path.join(tmpDir, "User", "globalStorage");
+    fs.mkdirSync(dbDir, { recursive: true });
+    const dbPath = path.join(dbDir, "state.vscdb");
+
+    const nonce = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv("aes-256-gcm", masterKey, nonce);
+    const ciphertext = Buffer.concat([cipher.update(plainToken, "utf8"), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const fullBuf = Buffer.concat([Buffer.from("v10", "latin1"), nonce, ciphertext, tag]);
+    const encryptedValue = `${CURSOR_SAFE_STORAGE_PREFIX}${fullBuf.toString("base64")}`;
+
+    assert.equal(isCursorSafeStorageValue(encryptedValue), true);
+
+    const decrypted = await decryptCursorSafeStorage(encryptedValue, {
+      dbPath,
+      platform: "win32",
+      dpapiUnprotect: () => masterKey,
+    });
+    assert.equal(decrypted, plainToken);
+
+    // Tampered ciphertext must fail loudly (fail closed on decryption error)
+    const tampered = Buffer.from(fullBuf);
+    tampered[20] ^= 0xff;
+    await assert.rejects(
+      () =>
+        decryptCursorSafeStorage(`${CURSOR_SAFE_STORAGE_PREFIX}${tampered.toString("base64")}`, {
+          localStatePath,
+          platform: "win32",
+          dpapiUnprotect: () => masterKey,
+        }),
+      /Unsupported|unable to authenticate/i
+    );
+  } finally {
+    clearCursorMasterKeyCache();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Cursor SafeStorage - macOS and Linux AES-128-CBC decryption", async () => {
+  const plainToken = "user_01ABC::eyJ0eXAiOiJKV1QifQ.payload.sig";
+  const encryptCbc = (password: string, iterations: number, prefix: string) => {
+    const key = crypto.pbkdf2Sync(password, "saltysalt", iterations, 16, "sha1");
+    const iv = Buffer.alloc(16, 0x20);
+    const cipher = crypto.createCipheriv("aes-128-cbc", key, iv);
+    const body = Buffer.concat([cipher.update(plainToken, "utf8"), cipher.final()]);
+    return `${CURSOR_SAFE_STORAGE_PREFIX}${Buffer.concat([Buffer.from(prefix, "latin1"), body]).toString("base64")}`;
+  };
+
+  const macEncrypted = encryptCbc("mac-secret-pass", 1003, "v10");
+  assert.equal(
+    await decryptCursorSafeStorage(macEncrypted, {
+      platform: "darwin",
+      keychainLookup: async () => "mac-secret-pass",
+    }),
+    plainToken
+  );
+
+  const linuxV10 = encryptCbc("peanuts", 1, "v10");
+  assert.equal(
+    await decryptCursorSafeStorage(linuxV10, { platform: "linux" }),
+    plainToken
+  );
+
+  const linuxV11 = encryptCbc("gnome-keyring-secret", 1, "v11");
+  assert.equal(
+    await decryptCursorSafeStorage(linuxV11, {
+      platform: "linux",
+      keychainLookup: async () => "gnome-keyring-secret",
+    }),
+    plainToken
+  );
 });
 

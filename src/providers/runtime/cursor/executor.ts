@@ -1,6 +1,7 @@
 import type { ProviderRequestContext, ModelCallResult } from "../../core/types.js";
 import { resolveTargetEffortFromContext } from "../../../core/thinking/effortResolver.js";
 import { buildCursorHeaders } from "./cursorChecksum.js";
+import { resolveCursorAccessToken } from "./cursorSafeStorage.js";
 import { buildAgentRunFrame, tailOnlyCursorMessages } from "./cursorProtobuf.js";
 import { resolveCursorModels, resolveAutoModelSelection } from "./cursorModels.js";
 import {
@@ -23,7 +24,17 @@ export async function executeCursor(context: ProviderRequestContext): Promise<Mo
   const isStreaming = body.stream !== false && !isPanel;
   const rawToken = context.account?.rawApiKey || (context.account as any)?.apiKey || "";
   const psd = (context.account?.providerSpecificData || {}) as Record<string, any>;
-  const cleanToken = rawToken.includes("::") ? rawToken.split("::")[1] : rawToken;
+  let resolvedToken = rawToken;
+  try {
+    resolvedToken = await resolveCursorAccessToken(rawToken);
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: 401,
+      error: `Cursor safe-storage token decryption failed: ${err?.message || String(err)}`,
+    };
+  }
+  const cleanToken = resolvedToken.includes("::") ? resolvedToken.split("::")[1] : resolvedToken;
   const machineId = psd.machineId || null;
 
   if (!cleanToken) {
