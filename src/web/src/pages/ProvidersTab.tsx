@@ -4,6 +4,7 @@ import { ConfirmModal } from "../components/ConfirmModal.js";
 import { CommunityCatalogModal } from "../components/CommunityCatalogModal";
 import { invalidateAvailableModelsCache } from "../components/ModelAutocompleteInput.js";
 import { getRegistryProvider } from "../../../shared/constants/providerRegistry";
+import { extractDomainFromUrl, resolveCustomProviderName } from "../../../shared/utils/providerName";
 import { ToolIcon } from "../components/ui/ToolIcon";
 import {
   CODING_PROVIDERS_LIST,
@@ -20,6 +21,7 @@ interface ProvidersTabProps {
 
 export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelectProvider }) => {
   const [selectedProvider, setSelectedProvider] = useState<ProviderItem | null>(null);
+  const [customProviderName, setCustomProviderName] = useState("");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [accountName, setAccountName] = useState("Default Account");
   const [customBaseUrl, setCustomBaseUrl] = useState("");
@@ -97,7 +99,12 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
   };
 
   const filterItem = (item: ProviderItem) => {
-    const matchesSearch = !searchQuery || item.name.toLowerCase().includes(searchQuery.toLowerCase());
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      item.name.toLowerCase().includes(q) ||
+      item.id.toLowerCase().includes(q) ||
+      (item.baseUrl || "").toLowerCase().includes(q);
     const count = getAccountCount(item.id);
     if (filterMode === "connected") return matchesSearch && (count > 0 || isFreeNoAuth(item));
     if (filterMode === "not_connected") return matchesSearch && count === 0 && !isFreeNoAuth(item);
@@ -110,13 +117,21 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
     setSaveError(null);
 
     try {
+      const effectiveBaseUrl =
+        customBaseUrl.trim() || selectedProvider.baseUrl || "https://api.openai.com";
+      const resolvedName = resolveCustomProviderName(
+        customProviderName,
+        effectiveBaseUrl,
+        selectedProvider.name
+      );
+
       // 1. Ensure provider exists in backend or update its baseUrl if customBaseUrl is provided
       const existing = backendProviders.find((p) => p.id === selectedProvider.id);
       if (!existing || (customBaseUrl.trim() && customBaseUrl.trim() !== existing.baseUrl)) {
         const payload: Record<string, any> = {
           id: selectedProvider.id,
-          name: existing?.name || selectedProvider.name,
-          baseUrl: customBaseUrl.trim() || selectedProvider.baseUrl || existing?.baseUrl || "https://api.openai.com",
+          name: existing?.name || resolvedName,
+          baseUrl: effectiveBaseUrl || existing?.baseUrl || "https://api.openai.com",
           format: existing?.format || selectedProvider.format || "openai",
         };
         if (existing) {
@@ -144,7 +159,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            name: accountName || `${selectedProvider.name} Connection`,
+            name: accountName.trim() || `${resolvedName} Connection`,
             apiKey: apiKeyInput.trim() || (selectedProvider.id === "opencode" || selectedProvider.id === "oc" ? "public" : ""),
           }),
         });
@@ -156,6 +171,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
 
       await loadBackendProviders();
       invalidateAvailableModelsCache();
+      setCustomProviderName("");
       setApiKeyInput("");
       setAccountName("Default Account");
       setCustomBaseUrl("");
@@ -319,6 +335,14 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
               <h4 className="text-xs font-bold text-slate-100 truncate group-hover:text-blue-400 transition-colors">
                 {p.name}
               </h4>
+              {isCustom && p.baseUrl && (
+                <p
+                  className="text-[10px] font-mono text-slate-400 truncate mt-0.5"
+                  title={p.baseUrl}
+                >
+                  {p.format || "openai"} • {extractDomainFromUrl(p.baseUrl) || p.baseUrl}
+                </p>
+              )}
               <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                 {isStdioBridge(p) ? (
                   <span className="rt-badge rt-badge--muted text-[10px]">
@@ -452,9 +476,11 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
           <div className="flex items-center gap-2">
             <button
               onClick={() => {
+                setCustomProviderName("");
                 setApiKeyInput("");
                 setAccountName("Default Account");
                 setCustomBaseUrl("https://api.anthropic.com");
+                setSaveError(null);
                 setSelectedProvider({
                   id: `custom-anthropic-${Date.now().toString().slice(-4)}`,
                   name: "Custom Anthropic",
@@ -471,9 +497,11 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
             </button>
             <button
               onClick={() => {
+                setCustomProviderName("");
                 setApiKeyInput("");
                 setAccountName("Default Account");
                 setCustomBaseUrl("https://api.openai.com");
+                setSaveError(null);
                 setSelectedProvider({
                   id: `custom-openai-${Date.now().toString().slice(-4)}`,
                   name: "Custom OpenAI",
@@ -593,6 +621,7 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
         isOpen={Boolean(selectedProvider)}
         onClose={() => {
           setSelectedProvider(null);
+          setCustomProviderName("");
           setApiKeyInput("");
           setAccountName("Default Account");
           setCustomBaseUrl("");
@@ -600,21 +629,29 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
         }}
         maxWidthClass="max-w-xl"
       >
-        {selectedProvider && (
+        {selectedProvider && (() => {
+          const derivedDomain = extractDomainFromUrl(customBaseUrl);
+          const resolvedPreviewName = resolveCustomProviderName(
+            customProviderName,
+            customBaseUrl,
+            selectedProvider.name
+          );
+          return (
           <div className="space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[#1E293B]">
               <div className="flex items-center gap-3">
                 <ToolIcon
                   src={selectedProvider.image}
-                  name={selectedProvider.name}
+                  name={resolvedPreviewName}
                   color={selectedProvider.color}
                   iconBg={selectedProvider.iconBg}
                   size="sm"
                 />
                 <div>
-                  <h4 className="text-sm font-bold text-white">{selectedProvider.name}</h4>
+                  <h4 className="text-sm font-bold text-white">{resolvedPreviewName}</h4>
                   <span className="text-[11px] text-blue-400 font-mono">
                     {selectedProvider.format || "openai"} protocol
+                    {!customProviderName.trim() && derivedDomain ? " • auto from domain" : ""}
                   </span>
                 </div>
               </div>
@@ -635,21 +672,30 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
 
             <div className="space-y-3 pt-1">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Account Label / Nickname
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    Provider Name
+                  </label>
+                  <span className="text-[11px] text-slate-500">
+                    Optional — defaults to domain
+                  </span>
+                </div>
                 <input
                   type="text"
-                  value={accountName}
-                  onChange={(e) => setAccountName(e.target.value)}
-                  placeholder="e.g. Work Pro Key 1"
+                  value={customProviderName}
+                  onChange={(e) => setCustomProviderName(e.target.value)}
+                  placeholder={
+                    derivedDomain
+                      ? `${derivedDomain} (from Base URL)`
+                      : `e.g. ${selectedProvider.name}`
+                  }
                   className="w-full bg-[#0A0D14] border border-[#1E293B] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Base URL Override
+                  Base URL
                 </label>
                 <input
                   type="text"
@@ -661,6 +707,19 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
                       : (selectedProvider.baseUrl || "https://api.openai.com")
                   }
                   className="w-full bg-[#0A0D14] border border-[#1E293B] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Account Label / Nickname
+                </label>
+                <input
+                  type="text"
+                  value={accountName}
+                  onChange={(e) => setAccountName(e.target.value)}
+                  placeholder="e.g. Work Pro Key 1"
+                  className="w-full bg-[#0A0D14] border border-[#1E293B] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30"
                 />
               </div>
 
@@ -704,7 +763,8 @@ export const ProvidersTab: React.FC<ProvidersTabProps> = ({ searchQuery, onSelec
               </button>
             </div>
           </div>
-        )}
+          );
+        })()}
       </PortalModal>
 
       {/* Modal Community Catalog */}

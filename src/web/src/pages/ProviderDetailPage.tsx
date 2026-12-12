@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { isOAuthProvider, type ProviderItem } from "../constants/providersData";
 import { getRegistryProvider, type RegistryModel } from "../../../shared/constants/providerRegistry";
+import { extractDomainFromUrl, resolveCustomProviderName } from "../../../shared/utils/providerName";
 import { OAuthModal } from "../components/OAuthModal";
 import { AddAccountModal } from "../components/AddAccountModal";
 import { CopilotAuthModal } from "../components/CopilotAuthModal";
@@ -18,6 +19,7 @@ import { copyToClipboard } from "../utils/clipboard.js";
 interface ProviderDetailPageProps {
   provider: ProviderItem;
   onBack: () => void;
+  onProviderUpdated?: (updated: ProviderItem) => void;
 }
 
 interface ConnectionItem {
@@ -30,9 +32,14 @@ interface ConnectionItem {
   providerSpecificData?: Record<string, any>;
 }
 
-export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider, onBack }) => {
+export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
+  provider,
+  onBack,
+  onProviderUpdated,
+}) => {
   const registryItem = getRegistryProvider(provider.id);
 
+  const [providerName, setProviderName] = useState(provider.name);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
   const [models, setModels] = useState<string[]>([]);
   const sortedModels = useMemo(() => {
@@ -133,6 +140,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
         return r.json();
       })
       .then((data) => {
+        if (data.name) setProviderName(data.name);
         if (data.format) setProviderFormat(data.format);
         if (Array.isArray(data.supportedFormats) && data.supportedFormats.length > 0) {
           setSupportedFormats(
@@ -205,6 +213,10 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
         setConnections([]);
       });
   }, [provider.id, registryItem]);
+
+  useEffect(() => {
+    setProviderName(provider.name);
+  }, [provider.id, provider.name]);
 
   useEffect(() => {
     loadProviderDetails();
@@ -467,14 +479,20 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
       }
     });
 
+    const effectiveBaseUrl =
+      baseUrlOverride || provider.baseUrl || registryItem?.baseUrl || "https://api.openai.com";
+    const resolvedName = isCustomProvider
+      ? resolveCustomProviderName(providerName, effectiveBaseUrl, provider.name)
+      : provider.name;
+
     try {
       await fetch("/api/providers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: provider.id,
-          name: provider.name,
-          baseUrl: baseUrlOverride || provider.baseUrl || registryItem?.baseUrl || "https://api.openai.com",
+          name: resolvedName,
+          baseUrl: effectiveBaseUrl,
           format: providerFormat || provider.format || registryItem?.format || "openai",
           customHeaders: headersObj,
           proxyUrl: proxyUrl.trim() || undefined,
@@ -488,7 +506,14 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
           models: nextModels,
         }),
       });
-      setHeadersSavedMsg(`Saved ${nextModels.length} models for ${provider.name}.`);
+      setProviderName(resolvedName);
+      onProviderUpdated?.({
+        ...provider,
+        name: resolvedName,
+        baseUrl: effectiveBaseUrl,
+        format: providerFormat || provider.format,
+      });
+      setHeadersSavedMsg(`Saved ${nextModels.length} models for ${resolvedName}.`);
       invalidateAvailableModelsCache();
       loadProviderDetails();
       setTimeout(() => setHeadersSavedMsg(null), 3000);
@@ -513,14 +538,20 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
       }
     });
 
+    const effectiveBaseUrl =
+      baseUrlOverride || provider.baseUrl || registryItem?.baseUrl || "https://api.openai.com";
+    const resolvedName = isCustomProvider
+      ? resolveCustomProviderName(providerName, effectiveBaseUrl, provider.name)
+      : provider.name;
+
     try {
       await fetch("/api/providers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: provider.id,
-          name: provider.name,
-          baseUrl: baseUrlOverride || provider.baseUrl || registryItem?.baseUrl || "https://api.openai.com",
+          name: resolvedName,
+          baseUrl: effectiveBaseUrl,
           format: providerFormat || provider.format || registryItem?.format || "openai",
           customHeaders: headersObj,
           proxyUrl: proxyUrl.trim() || undefined,
@@ -533,6 +564,13 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
             : {}),
           models,
         }),
+      });
+      setProviderName(resolvedName);
+      onProviderUpdated?.({
+        ...provider,
+        name: resolvedName,
+        baseUrl: effectiveBaseUrl,
+        format: providerFormat || provider.format,
       });
       setHeadersSavedMsg("Configuration saved successfully.");
       invalidateAvailableModelsCache();
@@ -1280,6 +1318,40 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({ provider
               options={supportedFormats}
               className="w-full"
               triggerClassName="font-mono text-xs"
+            />
+          </div>
+        )}
+
+        {/* Custom Provider Display Name */}
+        {isCustomProvider && (
+          <div className="pt-3 border-t border-[#1E293B]">
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-slate-400 font-semibold text-xs">
+                Provider Name
+              </label>
+              {(() => {
+                const domainName = extractDomainFromUrl(baseUrlOverride || provider.baseUrl);
+                if (domainName && domainName !== providerName.trim()) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setProviderName(domainName)}
+                      className="text-[11px] text-blue-400 hover:text-blue-300 transition-colors cursor-pointer"
+                      title={`Set name to domain (${domainName})`}
+                    >
+                      Use domain ({domainName})
+                    </button>
+                  );
+                }
+                return null;
+              })()}
+            </div>
+            <input
+              type="text"
+              placeholder={extractDomainFromUrl(baseUrlOverride || provider.baseUrl) || provider.name}
+              value={providerName}
+              onChange={(e) => setProviderName(e.target.value)}
+              className="w-full bg-[#0A0D14] border border-[#1E293B] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
             />
           </div>
         )}

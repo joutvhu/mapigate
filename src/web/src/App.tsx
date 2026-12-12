@@ -131,6 +131,7 @@ function MainApp() {
                 <ProviderDetailPage
                   provider={detailProvider}
                   onBack={() => setDetailProvider(null)}
+                  onProviderUpdated={(updated) => setDetailProvider(updated)}
                 />
               ) : (
                 <ProvidersTab
