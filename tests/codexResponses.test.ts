@@ -3,6 +3,7 @@ process.env.NODE_ENV = "test";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CodexProvider } from "../src/providers/runtime/codex/provider.js";
+import { CODEX_CLIENT_VERSION } from "../src/providers/runtime/codex/metadata.js";
 import { handleFallbackChat } from "../src/providers/composite/combo/fallbackStrategy.js";
 import { convertResponsesApiFormat } from "../src/core/adapters/responsesAdapter.js";
 import type { ProviderRequestContext } from "../src/providers/core/types.js";
@@ -568,6 +569,63 @@ test("CodexProvider.execute fails cleanly before sending headers when SSE stream
     const written = res._getChunks().join("");
     assert.ok(written.includes("Fallback OK"));
     assert.ok(!written.includes("resp_empty"));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+function accountIdHeaderKeys(headers: Record<string, string>): string[] {
+  return Object.keys(headers).filter((key) => key.toLowerCase() === "chatgpt-account-id");
+}
+
+test("CodexProvider.buildHeaders emits a single chatgpt-account-id header from providerSpecificData", async () => {
+  const headers = await new CodexProvider().buildHeaders(makeContext());
+
+  assert.deepEqual(accountIdHeaderKeys(headers), ["chatgpt-account-id"]);
+  assert.equal(headers["chatgpt-account-id"], "acct_org_123");
+});
+
+test("CodexProvider.buildHeaders emits a single chatgpt-account-id header from JSON rawApiKey", async () => {
+  const context = makeContext({
+    account: {
+      id: "acc_codex_2",
+      name: "json-key",
+      rawApiKey: JSON.stringify({ accessToken: "codex_access_tok", chatgptAccountId: "acct_json_456" }),
+      providerSpecificData: {},
+    } as any,
+  });
+  const headers = await new CodexProvider().buildHeaders(context);
+
+  assert.deepEqual(accountIdHeaderKeys(headers), ["chatgpt-account-id"]);
+  assert.equal(headers["chatgpt-account-id"], "acct_json_456");
+});
+
+test("CodexProvider.probeModels queries the bundled client version with a single account-id header", async () => {
+  const origFetch = globalThis.fetch;
+  const captured: { url: string; headers: Record<string, string> }[] = [];
+  globalThis.fetch = (async (url: any, opts: any) => {
+    captured.push({ url: String(url), headers: opts.headers });
+    return new Response(JSON.stringify({ plan_type: "pro" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const result = await new CodexProvider().probeModels({
+      apiKey: "codex_access_tok",
+      baseUrl: "https://chatgpt.com/backend-api/codex/responses",
+      account: { id: "acc_codex_3", name: "probe", providerSpecificData: { chatgptAccountId: "acct_probe_789" } },
+    } as any);
+
+    assert.equal(result?.success, true);
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].url, `https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`);
+    assert.equal(CODEX_CLIENT_VERSION, "0.177.1");
+    assert.deepEqual(accountIdHeaderKeys(captured[0].headers), ["chatgpt-account-id"]);
+    assert.equal(captured[0].headers["chatgpt-account-id"], "acct_probe_789");
+    assert.equal(captured[0].headers["version"], CODEX_CLIENT_VERSION);
+    assert.equal(captured[0].headers["User-Agent"], `codex_cli_rs/${CODEX_CLIENT_VERSION}`);
   } finally {
     globalThis.fetch = origFetch;
   }

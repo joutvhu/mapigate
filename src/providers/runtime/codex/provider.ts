@@ -25,16 +25,17 @@ export class CodexProvider extends OpenAiCompatibleProvider {
 
   public override async buildHeaders(context: ProviderRequestContext): Promise<Record<string, string>> {
     const headers = await super.buildHeaders(context);
+    let accountId = headers["chatgpt-account-id"] || headers["ChatGPT-Account-Id"];
     const rawKey = (context.account?.rawApiKey || "").trim();
-    if (!headers["chatgpt-account-id"] && rawKey.startsWith("{") && rawKey.endsWith("}")) {
+    if (!accountId && rawKey.startsWith("{") && rawKey.endsWith("}")) {
       try {
         const parsed = JSON.parse(rawKey);
-        const chatgptAccountId = parsed.chatgptAccountId || parsed.accountId;
-        if (chatgptAccountId) {
-          headers["chatgpt-account-id"] = chatgptAccountId;
-          headers["ChatGPT-Account-Id"] = chatgptAccountId;
-        }
+        accountId = parsed.chatgptAccountId || parsed.accountId;
       } catch {}
+    }
+    delete headers["ChatGPT-Account-Id"];
+    if (accountId) {
+      headers["chatgpt-account-id"] = accountId;
     }
     return headers;
   }
@@ -143,8 +144,8 @@ export class CodexProvider extends OpenAiCompatibleProvider {
     };
 
     if (chatgptAccountId) {
+      delete reqHeaders["ChatGPT-Account-Id"];
       reqHeaders["chatgpt-account-id"] = chatgptAccountId;
-      reqHeaders["ChatGPT-Account-Id"] = chatgptAccountId;
     }
     if (token) {
       reqHeaders["Authorization"] = token.startsWith("Bearer ") ? token : `Bearer ${token}`;

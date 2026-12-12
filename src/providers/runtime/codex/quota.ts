@@ -89,7 +89,6 @@ export async function getCodexUsage(
   };
   if (accountId) {
     headers["ChatGPT-Account-Id"] = accountId;
-    headers["chatgpt-account-id"] = accountId;
   }
 
   try {

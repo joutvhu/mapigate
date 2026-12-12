@@ -871,6 +871,10 @@ test("Codex Handler - sends account ID header and parses review/spark rate limit
   const result = await getCodexUsage("codex_token_123", psd, { fetchFn: mockFetch });
 
   assert.equal(capturedHeaders["ChatGPT-Account-Id"], "workspace-org-999");
+  assert.deepEqual(
+    Object.keys(capturedHeaders).filter((key) => key.toLowerCase() === "chatgpt-account-id"),
+    ["ChatGPT-Account-Id"]
+  );
   assert.equal(result.plan, "team");
   assert.ok(result.quotas);
   assert.equal(result.quotas.session.remainingPercentage, 75);

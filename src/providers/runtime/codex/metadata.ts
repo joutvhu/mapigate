@@ -2,7 +2,7 @@ import type { ProviderRegistryItem } from "../../core/types.js";
 import { models } from "./models.js";
 import { resolvePublicCred } from "../../../shared/utils/publicCreds.js";
 
-export const CODEX_CLIENT_VERSION = "0.171.0";
+export const CODEX_CLIENT_VERSION = "0.177.1";
 
 export const metadata: ProviderRegistryItem = {
   quotaOrder: [

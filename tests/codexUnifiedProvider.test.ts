@@ -24,10 +24,31 @@ test("OpenAI Codex Unified Provider - Merged App-Server and Aliases Resolution",
   assert.ok(codexMetadata.models.some((m) => m.id === "gpt-6.2-astra"));
   assert.ok(codexMetadata.models.some((m) => m.id === "gpt-6.1-terra"));
   assert.ok(codexMetadata.models.some((m) => m.id === "gpt-daybreak-blue-latest"));
+  assert.equal(CODEX_CLIENT_VERSION, "0.177.1");
   assert.equal(codexMetadata.defaultHeaders?.["User-Agent"], `codex_cli_rs/${CODEX_CLIENT_VERSION}`);
   assert.equal(codexMetadata.defaultHeaders?.["version"], CODEX_CLIENT_VERSION);
   const resolvedUrls = resolveCandidateUrls("https://chatgpt.com/backend-api/codex/responses", "openai-responses", "codex");
   assert.equal(resolvedUrls[0], `https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`);
+
+  // 3b. Context windows match the model catalog bundled in the installed Codex app
+  const contextOf = (id: string) => codexMetadata.models.find((m) => m.id === id)?.contextLength;
+  assert.equal(contextOf("gpt-daybreak-red-latest"), 372000);
+  for (const id of [
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+    "gpt-daybreak-blue-latest",
+    "codex-auto-review",
+  ]) {
+    assert.equal(contextOf(id), 272000, `${id} context window`);
+  }
+  assert.ok(
+    codexMetadata.models.every((m) => !(m.supportedEfforts || []).includes("ultra")),
+    "ultra must stay clamped to max on Codex models"
+  );
 
   // 4. Aliases resolution
   for (const alias of ["codex-app-server", "cxa"]) {
