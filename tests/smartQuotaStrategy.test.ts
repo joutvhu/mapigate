@@ -252,6 +252,77 @@ test("SmartQuota - Antigravity drains leftover 5h when Weekly is 0% and excludes
   assert.equal(picked?.id, "acc_ag_leftover", "Must skip exhausted 5h and drain expiring 5h leftover");
 });
 
+test("SmartQuota - exact Antigravity model quota overrides the shared Gemini bucket", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+  const exhaustedModel = makeAccount(
+    "acc_ag_model_empty",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 0, total: 1000, remainingPercentage: 100, resetAt: now + 4 * 3600 * 1000 },
+      { label: "Gemini (Weekly)", used: 0, total: 4000, remainingPercentage: 100, resetAt: now + 6 * 86400 * 1000 },
+      { label: "model:gemini-4-hydrogen-tiered-xhigh", used: 1000, total: 1000, remainingPercentage: 0, resetAt: now + 3600 * 1000 },
+    ]
+  );
+  const availableModel = makeAccount(
+    "acc_ag_model_available",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 800, total: 1000, remainingPercentage: 20, resetAt: now + 3600 * 1000 },
+      { label: "model:gemini-4-hydrogen-tiered-xhigh", used: 200, total: 1000, remainingPercentage: 80, resetAt: now + 3 * 3600 * 1000 },
+    ],
+    { sortOrder: 1 }
+  );
+
+  assert.equal(
+    SmartQuotaSelector.inspectAccountQuota(exhaustedModel, "antigravity", "gemini-4-hydrogen-tiered-xhigh", now).isExhausted,
+    true
+  );
+  const picked = SmartQuotaSelector.pickSmartQuotaAccount(
+    "antigravity",
+    [exhaustedModel, availableModel],
+    "gemini-4-hydrogen-tiered-xhigh",
+    undefined,
+    now
+  );
+  assert.equal(picked?.id, "acc_ag_model_available");
+});
+
+test("SmartQuota - Antigravity weekly-only quota stays selectable against an exhausted 5h account", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  const weeklyOnly = makeAccount(
+    "acc_ag_weekly_only",
+    "antigravity",
+    [
+      { label: "Gemini (Weekly)", used: 1098, total: 4000, remainingPercentage: 73, resetAt: now + 6 * 86400 * 1000 },
+    ],
+    { sortOrder: 1 }
+  );
+  const exhaustedSession = makeAccount(
+    "acc_ag_session_empty",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 1000, total: 1000, remainingPercentage: 0, resetAt: now + 30 * 60 * 1000 },
+      { label: "Gemini (Weekly)", used: 4000, total: 4000, remainingPercentage: 0, resetAt: now + 2 * 86400 * 1000 },
+    ],
+    { sortOrder: 0 }
+  );
+
+  const weeklyProfile = SmartQuotaSelector.inspectAccountQuota(weeklyOnly, "antigravity", "gemini-4-hydrogen", now);
+  assert.equal(weeklyProfile.isExhausted, false, "Missing 5h bucket must not exhaust remaining weekly quota");
+
+  const picked = SmartQuotaSelector.pickSmartQuotaAccount(
+    "antigravity",
+    [exhaustedSession, weeklyOnly],
+    "gemini-4-hydrogen",
+    undefined,
+    now
+  );
+  assert.equal(picked?.id, "acc_ag_weekly_only");
+});
+
 test("LoadBalancer - Smart Quota preserves prompt cache for 5-min TTL and re-evaluates on expiry or 429", () => {
   LoadBalancer.reset();
 

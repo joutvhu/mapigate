@@ -480,9 +480,9 @@ test("Antigravity - tier detection: paid-tier returns both models and weekly/ses
   // Synthesized Claude session from Claude models
   assert.ok(result.quotas.claude_gpt_session);
   assert.equal(result.quotas.claude_gpt_session.remainingPercentage, 60);
-  // Per-model quotas must NOT be exposed
-  assert.equal(result.quotas["gemini-3.8-flash-high"], undefined);
-  assert.equal(result.quotas["claude-sonnet-5-5-high"], undefined);
+  // Per-model quotas stay available to routing but use a hidden key.
+  assert.equal(result.quotas["model:gemini-3.8-flash-high"].remainingPercentage, 90);
+  assert.equal(result.quotas["model:claude-sonnet-5-5-high"].remainingPercentage, 60);
 });
 
 test("Antigravity - weekly reconciliation updates session quota when models are exhausted", async () => {

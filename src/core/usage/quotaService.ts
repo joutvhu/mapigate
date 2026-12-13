@@ -220,7 +220,7 @@ export class QuotaService {
             const isAllowed =
               allowedAntigravityKeys.includes(key.toLowerCase()) ||
               allowedLabels.includes((bucket.displayName || "").toLowerCase());
-            if (!isAllowed) {
+            if (!isAllowed && !key.toLowerCase().startsWith("model:")) {
               continue;
             }
           }

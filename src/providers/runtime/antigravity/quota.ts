@@ -104,7 +104,7 @@ export async function getAntigravityUsage(
               const remainingFraction = info.quotaInfo.remainingFraction ?? 0;
               const total = 1000;
               const remaining = Math.round(total * remainingFraction);
-              modelQuotas[modelKey] = {
+              modelQuotas[`model:${modelKey}`] = {
                 displayName: info.displayName || modelKey,
                 used: Math.max(0, total - remaining),
                 total,
@@ -130,6 +130,7 @@ export async function getAntigravityUsage(
         }
       } else {
         reconcileModelQuotasIntoWeekly(modelQuotas, weeklyQuotas);
+        Object.assign(quotas, modelQuotas);
         for (const key of [
           "gemini_session",
           "gemini_weekly",
@@ -157,7 +158,9 @@ function reconcileModelQuotasIntoWeekly(
   modelQuotas: Record<string, RawQuotaBucket>,
   weeklyQuotas: Record<string, RawQuotaBucket>
 ): void {
-  const entries = Object.entries(modelQuotas);
+  const entries = Object.entries(modelQuotas).map(
+    ([key, quota]) => [key.startsWith("model:") ? key.slice(6) : key, quota] as [string, RawQuotaBucket]
+  );
   const geminiModels = entries.filter(([k]) => k.startsWith("gemini-") && !k.includes("image") && !k.includes("argon"));
   const claudeModels = entries.filter(([k]) => k.startsWith("claude-"));
 

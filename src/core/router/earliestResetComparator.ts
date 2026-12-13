@@ -99,6 +99,19 @@ export function getAntigravityTargetBuckets(
   return { weeklyBucket, sessionBucket };
 }
 
+export function findAntigravityModelBucket(
+  quotas: NormalizedQuotaItem[],
+  targetModel?: string
+): NormalizedQuotaItem | undefined {
+  const normalized = (targetModel || "")
+    .replace(/^(?:antigravity|ag)\//i, "")
+    .replace(/\([^()]+\)\s*$/, "")
+    .trim()
+    .toLowerCase();
+  if (!normalized) return undefined;
+  return quotas.find((q) => q.label.trim().toLowerCase() === `model:${normalized}`);
+}
+
 /**
  * Retrieve cached quota result for an account (memory cache first, then DB).
  */
@@ -141,6 +154,7 @@ export function getAntigravityMetrics(
   }
 
   const { weeklyBucket, sessionBucket } = getAntigravityTargetBuckets(quotaResult.quotas, targetModel);
+  const modelBucket = findAntigravityModelBucket(quotaResult.quotas, targetModel);
 
   const WEEKLY_CYCLE_MS = 7 * 86400 * 1000;
   const SESSION_CYCLE_MS = 5 * 3600 * 1000;
@@ -183,6 +197,9 @@ export function getAntigravityMetrics(
     }
   }
 
+  const modelTs = toEpochMs(modelBucket?.resetAt);
+  const modelHasReset = modelTs !== null && modelTs <= now;
+  const modelRem = getBucketRemaining(modelBucket, modelHasReset);
   const hasWeeklyBucket = Boolean(weeklyBucket);
   const hasSessionBucket = Boolean(sessionBucket);
   const weeklyRem = getBucketRemaining(weeklyBucket, weeklyHasReset);
@@ -193,7 +210,9 @@ export function getAntigravityMetrics(
   // - It has no 5h session bucket and its weekly bucket is exhausted.
   // If weekly is 0% (or rounded down to 0% while used < total) but 5h still has quota,
   // keep the account active so the remaining 5h quota is not wasted.
-  const isExhausted = hasSessionBucket
+  const isExhausted = modelBucket
+    ? !modelRem.hasRemaining
+    : hasSessionBucket
     ? !sessionRem.hasRemaining
     : hasWeeklyBucket
     ? !weeklyRem.hasRemaining
