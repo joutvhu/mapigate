@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.19] - 2026-12-14
+
+### Features
+
+#### Antigravity Model-Level Quota Routing
+- **Per-Model Quota Tracking & Allowlist**: Updated `getAntigravityUsage` (`src/providers/runtime/antigravity/quota.ts`) to store per-model quotas under `model:<modelKey>` keys, include them in paid-tier quota results, and strip the `model:` prefix in `reconcileModelQuotasIntoWeekly`; updated `QuotaService` (`src/core/usage/quotaService.ts`) to allow `model:`-prefixed keys through Antigravity bucket filtering so per-model limits remain available to the router.
+- **Exact Model Bucket Exhaustion Routing**: Added `findAntigravityModelBucket` (`src/core/router/earliestResetComparator.ts`) to normalize `antigravity/` / `ag/` prefixes and trailing parenthetical effort suffixes when matching `model:` quota buckets, and updated `getAntigravityMetrics` to evaluate exact model bucket exhaustion (with reset-time rollover checks) before falling back to 5h session and weekly buckets.
+- **Routing & Quota Regression Tests**: Updated `tests/quotaTracker.test.ts` to verify `model:`-prefixed per-model quotas on paid-tier Antigravity accounts, and added tests in `tests/smartQuotaStrategy.test.ts` covering exact model quota override against shared buckets and weekly-only Antigravity account eligibility when a 5h bucket is absent.
+
 ## [0.6.18] - 2026-12-13
 
 ### Features
