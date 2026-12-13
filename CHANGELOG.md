@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.6.18] - 2026-12-13
+
+### Features
+
+#### Cursor Safe-Storage Token Decryption
+- **Cross-Platform Safe-Storage Decryption**: Added `cursorSafeStorage` (`src/providers/runtime/cursor/cursorSafeStorage.ts`) to decrypt `cursor-safe-storage:v1` tokens using Windows DPAPI (`Local State` master key + AES-256-GCM) and macOS Keychain / Linux `secret-tool` lookups (AES-128-CBC), integrated across the Cursor provider, executor, and routes.
+
+#### xAI Grok Quota, gRPC-Web & Long-Context Pricing
+- **Grok Quota & gRPC-Web Decoder**: Added a gRPC-Web frame decoder (`src/providers/runtime/grok/grpcFrame.ts`) to parse Grok credit usage and reset timestamps, enabled `supportsQuota` and `fetchQuota` in `GrokSubscriptionProvider` (`grok-cli`), and added Monthly and On-Demand quota tiers to `quotaOrder.ts` and Grok routes/metadata.
+- **Grok Pricing & Long-Context Rates**: Added `LongContextPricingRates` support in `calculateCostFromTokens` (`src/core/usage/pricing.ts`) along with pricing entries and regex pattern rules for `grok-4.7`, `grok-4.7-fast`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20`, `grok-build-0.1`, and `grok-build`.
+
+#### Codex Alignment, Capabilities & Model Updates
+- **Codex 26.1209.2770.0 Runtime Alignment**: Updated `CODEX_CLIENT_VERSION` to `0.177.1`, added `gpt-6.3-astra` and `gpt-daybreak-red-latest` (`372000` context), updated Codex model context definitions, and deduplicated `chatgpt-account-id` / `ChatGPT-Account-Id` headers across provider and quota calls.
+- **Model Capabilities & Dictionary**: Added `GPT-6.3 Astra` to `STANDARD_MODELS`, `PATTERN_CAPABILITIES`, and `MODEL_PRICING`; added capability patterns for `gpt-5.4`, `gpt-5.5`, and `gpt-5.6` and updated context windows for `gpt-6.x` and `gpt-4.1`; and automatically enabled `reasoning` when `supportedEfforts` are inherited without an explicit thinking format.
+
+#### Kiro Pagination, Custom Provider Names & Protocol Hardening
+- **Kiro Model Pagination & Schema Reasoning**: Added `nextToken` pagination (up to 10 pages) to `KiroProvider` model discovery and extracted effort/thinking enums from `additionalModelRequestFieldsSchema` in `extractModelsFromPayload`.
+- **Custom Provider Name Resolution**: Added `extractDomainFromUrl` and `resolveCustomProviderName` (`src/shared/utils/providerName.ts`) and wired custom provider display name resolution across `App`, `ProvidersTab`, and `ProviderDetailPage`.
+- **Responses Error Classification & Antigravity Inline Text**: Added `classifyResponsesError` (`src/providers/core/base/responsesErrorClassifier.ts`) with structured error metadata forwarding in `formatProxyErrorResponse` and bounded Codex bootstrap buffering in `executeResponsesUpstream`; decoded inline text/JSON/XML/YAML `inlineData` parts in the Antigravity MITM converter (`inlineData.ts`).
+
+### Fixes
+
+#### Quota Tracking, Zed & Trae OAuth
+- **Quota Capability Filtering**: Added `isQuotaSupported` filtering in `QuotaService`, removed unsupported `supportsQuota`/`fetchQuota` overrides from `GeminiProvider` (Google AI Studio), and filtered stale unsupported-provider messages from `QuotaTab`.
+- **Zed Plan-Aware Probes & Empty Scan Messages**: Resolved Zed organization ID and plan from `/me` before fetching LLM tokens, surfaced plan-aware `402`/`403` and no-hosted-models errors, and updated `scanProviderModels` to report empty `0`-model scans distinctly from connection failures.
+- **Trae OAuth State & Loopback Callback**: Preserved `loginTraceId` as OAuth `state` in `traeOAuthHandler.authorize`, switched `GetUserInfo` to `POST` with `Trae/1.0.0` headers, added `login_trace_id` callback fallback, and allowed `postMessage` across same-port loopback origins (`localhost`, `127.0.0.1`, `[::1]`).
+
+#### Streaming, Schema Sanitization, Combo Fallback & RTK
+- **Anthropic Empty Tool Args & Codex Schema Sanitizer**: Emitted `{}` for empty Anthropic tool call inputs on `content_block_stop` in `streamAnthropicToOpenAi`, updated `codex/schemaSanitizer.ts` to strip `uniqueItems` and regex lookarounds, and prevented `handleFallbackChat` from retrying `nonRetryable` errors or already-committed streams.
+- **Token Saver (RTK) Preservation**: Exempted file-read tool results from RTK compression (`toolNames.ts`), refactored `buildOutput` to collapse consecutive `Compiling`/`Downloading` runs in-place, and hardened `gitStatus` and porcelain autodetection against NUL bytes and line-numbered read outputs.
+
+### Chores
+
+#### Provider Cleanup & Client Alignment
+- **Deprecated Provider Removal**: Removed the deprecated `onomeo` catalog provider and updated generated provider registry chunks.
+- **IDE Client Version Bumps**: Updated `KIRO_IDE_VERSION` to `1.7.25` (`KIRO_KAS_VERSION` `0.66.164`) and `ANTIGRAVITY_IDE_VERSION` to `2.40.0` (`ANTIGRAVITY_CHANGELIST` `1042482837`).
+
 ## [0.6.14] - 2026-12-11
 
 ### Features
