@@ -1,6 +1,11 @@
 import type { Request, Response } from "express";
 import type { ProviderConfig, ProviderAccount, ComboConfig, LogToolSnippet, ScannedModel } from "../../shared/types/index.js";
-import type { RawProviderQuotaResult, ProviderUsageContext } from "../../core/usage/types.js";
+import type {
+  RawProviderQuotaResult,
+  RawQuotaBucket,
+  NormalizedQuotaItem,
+  ProviderUsageContext,
+} from "../../core/usage/types.js";
 import type { ModelCapabilities } from "../../core/capabilities/types.js";
 
 export interface RegistryModel {
@@ -223,7 +228,37 @@ export interface IProvider {
 
   supportsQuota(): boolean;
   fetchQuota?(context: ProviderUsageContext): Promise<RawProviderQuotaResult>;
+  getQuotaCacheTtlMs?(): number;
+  filterNormalizedQuotaEntry?(key: string, bucket: RawQuotaBucket): boolean;
+  getWakeUpScopeKey?(targetModel?: string): string;
+  getDefaultCycleHours?(label: string, resetRemainingMs: number): number | undefined;
+  filterRelevantQuotaBuckets?(
+    quotas: NormalizedQuotaItem[],
+    targetModel?: string,
+    now?: number
+  ): NormalizedQuotaItem[];
+  evaluateAccountQuota?(ctx: QuotaEvaluationContext): ProviderQuotaEvaluation;
   probeModels?(context: ProviderProbeContext): Promise<ProviderProbeResult | null>;
+}
+
+export interface QuotaEvaluationContext {
+  account: ProviderAccount;
+  quotas: NormalizedQuotaItem[];
+  targetModel?: string;
+  now: number;
+  isLocallyWoken?: boolean;
+  onStaleResetDetected?: (accountId: string) => void;
+}
+
+export interface ProviderQuotaEvaluation {
+  hasQuotaData: boolean;
+  isExhausted: boolean;
+  effectiveResetRemainingMs: number;
+  secondaryResetRemainingMs?: number;
+  tertiaryResetRemainingMs?: number;
+  remainingPercentage: number;
+  burnPressure: number;
+  isFullySleeping: boolean;
 }
 
 export interface ProviderProbeContext {

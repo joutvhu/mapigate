@@ -3,6 +3,7 @@ import type { SingleModelHandler } from "../../providers/core/types.js";
 import { LoadBalancer } from "../../core/router/loadBalancer.js";
 import {
   getProviderCircuitBreaker,
+  cooldownManager,
   recordResilienceSuccess,
   recordResilienceFailure,
   outputCapMemory,
@@ -197,38 +198,47 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
       );
     }
 
+    if (account && !account.rawApiKey && !hasCustomHeaders && requiresAccount && !isNoAuthOrProfile) {
+      logger.warn(
+        reqTag,
+        `Account '${account.name || account.id}' for provider '${providerConfig.name}' has no active API key/token; skipping to next account`
+      );
+      triedAccountIds.add(account.id);
+      cooldownManager.markRateLimited(account.id, 60_000, targetProviderId);
+      lastFailureResult = lastFailureResult || {
+        ok: false,
+        status: 503,
+        error: `Account '${account.name || account.id}' for provider '${providerConfig.name}' has no active API key/token.`,
+        accountName: account.name || account.id,
+      };
+      continue;
+    }
+
     if (!account && triedAccountIds.size > 0 && lastFailureResult) {
       cb.releaseProbe();
       return lastFailureResult;
     }
 
-    if ((!account && targetTag) || ((!account || (!account.rawApiKey && !hasCustomHeaders)) && requiresAccount && !isNoAuthOrProfile)) {
+    if (!account && (targetTag || (requiresAccount && !isNoAuthOrProfile))) {
       cb.releaseProbe();
       if (triedAccountIds.size > 0 && lastFailureResult) return lastFailureResult;
-      let accLabel: string;
-      if (account) {
-        accLabel = `Account '${account.name || account.id}' for provider '${providerConfig.name}' has no active API key/token`;
-      } else {
-        const cleanTag = targetTag?.trim().toLowerCase();
-        const matchingConfigured = ProviderRepository.getAccountsByProvider(targetProviderId).filter((a) =>
-          cleanTag ? (a.tag || a.providerSpecificData?.tag)?.trim().toLowerCase() === cleanTag : true
-        );
-        if (matchingConfigured.length > 0) {
-          accLabel = targetTag
+      const cleanTag = targetTag?.trim().toLowerCase();
+      const matchingConfigured = ProviderRepository.getAccountsByProvider(targetProviderId).filter((a) =>
+        cleanTag ? (a.tag || a.providerSpecificData?.tag)?.trim().toLowerCase() === cleanTag : true
+      );
+      const accLabel =
+        matchingConfigured.length > 0
+          ? targetTag
             ? `All active accounts matching tag '[${targetTag}]' for provider '${providerConfig.name}' have exhausted quota or are in cooldown`
-            : `All active accounts for provider '${providerConfig.name}' have exhausted quota or are in cooldown`;
-        } else {
-          accLabel = targetTag
-            ? `No active account matching tag '[${targetTag}]' found for provider '${providerConfig.name}'`
-            : `No active API key account found for provider '${providerConfig.name}'`;
-        }
-      }
+            : `All active accounts for provider '${providerConfig.name}' have exhausted quota or are in cooldown`
+          : targetTag
+          ? `No active account matching tag '[${targetTag}]' found for provider '${providerConfig.name}'`
+          : `No active API key account found for provider '${providerConfig.name}'`;
       logger.errorLine(reqTag, LogSymbol.ERROR, accLabel);
       return {
         ok: false,
         status: 503,
         error: `${accLabel}.`,
-        accountName: account?.name || account?.id,
       };
     }
 

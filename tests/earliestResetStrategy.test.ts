@@ -4,8 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   compareAccountsEarliestReset,
-  getAntigravityMetrics,
 } from "../src/core/router/earliestResetComparator.js";
+import { getAntigravityMetrics } from "../src/providers/runtime/antigravity/quotaRouting.js";
 import { LoadBalancer } from "../src/core/router/loadBalancer.js";
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
 import type { ProviderAccount } from "../src/shared/types/index.js";

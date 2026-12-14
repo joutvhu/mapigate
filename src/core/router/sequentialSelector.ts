@@ -1,5 +1,5 @@
 import type { ProviderAccount } from "../../shared/types/index.js";
-import { getAntigravityMetrics, getGenericQuotaMetrics } from "./earliestResetComparator.js";
+import { evaluateAccountQuotaForProvider } from "./earliestResetComparator.js";
 
 /**
  * SequentialSelector manages stateful "Drain & Rotate" account routing.
@@ -34,13 +34,8 @@ export class SequentialSelector {
     targetModel?: string,
     now: number = Date.now()
   ): boolean {
-    const pId = providerId.toLowerCase();
-    if (pId === "antigravity" || pId === "agy") {
-      const m = getAntigravityMetrics(account, targetModel, now);
-      return m.hasQuotaData && m.isExhausted;
-    }
-    const g = getGenericQuotaMetrics(account, now);
-    return Boolean(g && g.hasQuotaData && g.isExhausted);
+    const evalRes = evaluateAccountQuotaForProvider(account, providerId, targetModel, now);
+    return evalRes.hasQuotaData && evalRes.isExhausted;
   }
 
   /**

@@ -3,7 +3,14 @@ import type {
   ProviderRequestContext,
   ProviderProbeContext,
   ProviderProbeResult,
+  QuotaEvaluationContext,
+  ProviderQuotaEvaluation,
 } from "../types.js";
+import type { NormalizedQuotaItem, RawQuotaBucket } from "../../../core/usage/types.js";
+import {
+  evaluateGenericAccountQuota,
+  filterBaseQuotaBuckets,
+} from "../../../core/router/quotaEvaluation.js";
 import { isRateLimitOrQuotaError } from "../../../core/resilience/index.js";
 import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor.js";
 import { resolveCandidateUrls } from "../../../core/scanner/urlResolver.js";
@@ -236,6 +243,39 @@ export abstract class BaseProvider implements IProvider {
 
   public supportsQuota(): boolean {
     return false;
+  }
+
+  public getQuotaCacheTtlMs(): number {
+    return 60_000;
+  }
+
+  public filterNormalizedQuotaEntry(_key: string, _bucket: RawQuotaBucket): boolean {
+    return true;
+  }
+
+  public getWakeUpScopeKey(_targetModel?: string): string {
+    return "default";
+  }
+
+  public getDefaultCycleHours(_label: string, _resetRemainingMs: number): number | undefined {
+    return undefined;
+  }
+
+  public filterRelevantQuotaBuckets(
+    quotas: NormalizedQuotaItem[],
+    targetModel?: string,
+    now: number = Date.now()
+  ): NormalizedQuotaItem[] {
+    return filterBaseQuotaBuckets(quotas, now, targetModel);
+  }
+
+  public evaluateAccountQuota(ctx: QuotaEvaluationContext): ProviderQuotaEvaluation {
+    return evaluateGenericAccountQuota(ctx, {
+      filterRelevantBuckets: (quotas, targetModel, now) =>
+        this.filterRelevantQuotaBuckets(quotas, targetModel, now),
+      getDefaultCycleHours: (label, resetRemainingMs) =>
+        this.getDefaultCycleHours(label, resetRemainingMs),
+    });
   }
 
   /**

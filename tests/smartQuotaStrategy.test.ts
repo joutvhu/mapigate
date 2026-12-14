@@ -7,7 +7,7 @@ import {
   URGENT_BURN_PRESSURE_THRESHOLD,
   WAKE_UP_COOLDOWN_MS,
 } from "../src/core/router/smartQuotaSelector.js";
-import { findAntigravityModelBucket } from "../src/core/router/earliestResetComparator.js";
+import { findAntigravityModelBucket } from "../src/providers/runtime/antigravity/quotaRouting.js";
 import { LoadBalancer } from "../src/core/router/loadBalancer.js";
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
 import { AccountModelRepository } from "../src/storage/repositories/accountModelRepo.js";
@@ -851,6 +851,107 @@ test("LoadBalancer - Smart Quota skips exhausted accounts before capability filt
     ProviderRepository.deleteAccount(accFreeExh);
     ProviderRepository.deleteAccount(accProSleep);
     ProviderRepository.deleteAccount(accFreeSleep);
+    if (prevProvider) {
+      ProviderRepository.saveProvider(prevProvider);
+    } else {
+      ProviderRepository.deleteProvider(providerId);
+    }
+    LoadBalancer.reset();
+  }
+});
+
+test("LoadBalancer - Smart Quota tries all remaining healthy accounts in tag on 429 failover instead of stopping after 2", () => {
+  LoadBalancer.reset();
+  const t0 = Date.now();
+  const providerId = "antigravity";
+  const prevProvider = ProviderRepository.getProviderById(providerId);
+
+  ProviderRepository.saveProvider({
+    id: providerId,
+    name: "Google Antigravity",
+    baseUrl: "https://daily-cloudcode-pa.googleapis.com",
+    format: "openai",
+    isActive: true,
+    priority: 1,
+    models: ["gemini-4-hydrogen-xhigh"],
+    strategy: "smart-quota",
+    createdAt: t0,
+    updatedAt: t0,
+  });
+
+  const ids: string[] = [];
+  try {
+    // 2 exhausted plus accounts + 5 healthy plus accounts (matching user's 7 plus setup)
+    for (let i = 0; i < 2; i++) {
+      const id = `acc_multi_exh_${i}_${t0}`;
+      ids.push(id);
+      ProviderRepository.addAccount({
+        id,
+        providerId,
+        name: `Plus Exh ${i}`,
+        rawApiKey: `tok-exh-${i}`,
+        providerSpecificData: { tag: "plus" },
+      });
+      ProviderRepository.updateCachedQuota(
+        id,
+        JSON.stringify({
+          accountId: id,
+          providerId,
+          quotas: [
+            { label: "Gemini (5h)", used: 1000, total: 1000, remainingPercentage: 0, resetAt: t0 - 60_000 },
+            { label: "Gemini (Weekly)", used: 4000, total: 4000, remainingPercentage: 0, resetAt: t0 + 6 * 86400_000 },
+          ],
+        }),
+        t0
+      );
+    }
+
+    for (let i = 0; i < 5; i++) {
+      const id = `acc_multi_ok_${i}_${t0}`;
+      ids.push(id);
+      ProviderRepository.addAccount({
+        id,
+        providerId,
+        name: `Plus Healthy ${i}`,
+        rawApiKey: `tok-ok-${i}`,
+        providerSpecificData: { tag: "plus" },
+      });
+      ProviderRepository.updateCachedQuota(
+        id,
+        JSON.stringify({
+          accountId: id,
+          providerId,
+          quotas: [
+            { label: "Gemini (5h)", used: 100 * i, total: 1000, remainingPercentage: 100 - 10 * i, resetAt: t0 + (i + 1) * 3600_000 },
+            { label: "Gemini (Weekly)", used: 500 * i, total: 4000, remainingPercentage: 100 - 12 * i, resetAt: t0 + (i + 2) * 86400_000 },
+          ],
+        }),
+        t0
+      );
+    }
+
+    const tried = new Set<string>();
+    const pickedOrder: string[] = [];
+    while (true) {
+      const next = LoadBalancer.pickAccount(providerId, {
+        targetTag: "plus",
+        targetModel: "gemini-4-hydrogen-tiered-xhigh",
+        excludeAccountIds: tried,
+        now: t0,
+      });
+      if (!next) break;
+      pickedOrder.push(next.id);
+      tried.add(next.id);
+      LoadBalancer.markRateLimited(next.id, 5000, providerId);
+    }
+
+    assert.equal(pickedOrder.length, 5, "Must try all 5 healthy plus accounts on consecutive 429 failovers");
+    assert.ok(
+      pickedOrder.every((id) => id.startsWith("acc_multi_ok_")),
+      "Must never pick either of the 2 exhausted plus accounts"
+    );
+  } finally {
+    for (const id of ids) ProviderRepository.deleteAccount(id);
     if (prevProvider) {
       ProviderRepository.saveProvider(prevProvider);
     } else {

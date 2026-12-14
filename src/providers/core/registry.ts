@@ -10,6 +10,8 @@ export class ProviderRegistry {
   private static providers: Map<string, IProvider> = new Map();
   private static aliases: Map<string, string> = new Map([
     ["copilot", "github"],
+    ["ag", "antigravity"],
+    ["agy", "antigravity"],
     ["xmtp", "xiaomi-tokenplan"],
     ["xiaomi-mimo", "mimo"],
     ["grok-web", "grok-cli"],

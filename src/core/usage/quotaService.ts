@@ -7,7 +7,6 @@ import { fetchRawQuotaForProvider } from "./handlers/index.js";
 import { maskSensitivePsd } from "../../shared/utils/security.js";
 
 const DEFAULT_CACHE_TTL_MS = 60_000; // 60s cache
-const CLAUDE_CACHE_TTL_MS = 600_000; // 10 min cache for Claude
 const ACCOUNT_TIMEOUT_MS = 8_000; // 8-second per-account timeout
 const FORCED_FETCH_THROTTLE_MS = 30_000; // 30s throttle for forced refreshes
 
@@ -202,31 +201,15 @@ export class QuotaService {
 
       // 3. Normalize quota buckets into UI-friendly list
       const quotas: NormalizedQuotaItem[] = [];
+      let providerInstance: ReturnType<typeof ProviderRegistry.get> | undefined;
+      try {
+        providerInstance = ProviderRegistry.get(account.providerId);
+      } catch {}
 
       if (rawResult.quotas) {
         for (const [key, bucket] of Object.entries(rawResult.quotas)) {
-          // If antigravity, filter strictly to the recognized summary buckets
-          if (account.providerId.toLowerCase() === "antigravity") {
-            const allowedAntigravityKeys = [
-              "gemini_session",
-              "gemini_weekly",
-              "claude_gpt_session",
-              "claude_gpt_weekly",
-              "gemini_4_argon_weekly",
-            ];
-            const allowedLabels = [
-              "gemini (5h)",
-              "gemini (weekly)",
-              "claude & gpt (5h)",
-              "claude & gpt (weekly)",
-              "gemini 4 argon (weekly)",
-            ];
-            const isAllowed =
-              allowedAntigravityKeys.includes(key.toLowerCase()) ||
-              allowedLabels.includes((bucket.displayName || "").toLowerCase());
-            if (!isAllowed && !key.toLowerCase().startsWith("model:")) {
-              continue;
-            }
+          if (providerInstance?.filterNormalizedQuotaEntry && !providerInstance.filterNormalizedQuotaEntry(key, bucket)) {
+            continue;
           }
 
           const used = Math.max(0, bucket.used ?? 0);
@@ -275,10 +258,7 @@ export class QuotaService {
         createdAt: account.createdAt,
       };
 
-      const ttl =
-        account.providerId.toLowerCase() === "claude"
-          ? CLAUDE_CACHE_TTL_MS
-          : DEFAULT_CACHE_TTL_MS;
+      const ttl = providerInstance?.getQuotaCacheTtlMs?.() ?? DEFAULT_CACHE_TTL_MS;
 
       this.cache.set(accountId, {
         data: result,

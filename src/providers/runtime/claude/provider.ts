@@ -6,7 +6,12 @@ import {
   unpackRawToken,
 } from "../../core/base/baseProvider.js";
 import type { ProviderProbeContext, ProviderProbeResult } from "../../core/types.js";
-import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
+import type {
+  NormalizedQuotaItem,
+  ProviderUsageContext,
+  RawProviderQuotaResult,
+} from "../../../core/usage/types.js";
+import { filterBaseQuotaBuckets } from "../../../core/router/quotaEvaluation.js";
 import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor.js";
 import { getClaudeUsage, CLAUDE_API_VERSION, CLAUDE_USER_AGENT } from "./quota.js";
 
@@ -28,6 +33,32 @@ export class ClaudeProvider extends AnthropicCompatibleProvider {
 
   public override supportsQuota(): boolean {
     return true;
+  }
+
+  public override getQuotaCacheTtlMs(): number {
+    return 600_000;
+  }
+
+  public override filterRelevantQuotaBuckets(
+    quotas: NormalizedQuotaItem[],
+    targetModel?: string,
+    now: number = Date.now()
+  ): NormalizedQuotaItem[] {
+    const constrained = filterBaseQuotaBuckets(quotas, now);
+    if (constrained.length === 0) return [];
+
+    const modelLower = (targetModel || "").toLowerCase();
+    const hasPrimaryWeekly = constrained.some((q) => /^weekly\s*\(7d\)$/i.test(q.label));
+    if (!hasPrimaryWeekly || !modelLower) return constrained;
+
+    const filtered = constrained.filter((q) => {
+      const scopedMatch = q.label.toLowerCase().match(/^weekly\s+([a-z0-9._-]+)\s*\(7d\)$/i);
+      if (scopedMatch) {
+        return modelLower.includes(scopedMatch[1]);
+      }
+      return true;
+    });
+    return filtered.length > 0 ? filtered : constrained;
   }
 
   public async fetchQuota(context: ProviderUsageContext): Promise<RawProviderQuotaResult> {

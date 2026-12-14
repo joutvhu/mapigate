@@ -5,9 +5,16 @@ import type {
   ModelCallResult,
   ProviderProbeContext,
   ProviderProbeResult,
+  QuotaEvaluationContext,
+  ProviderQuotaEvaluation,
 } from "../../core/types.js";
-import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
+import type { ProviderUsageContext, RawProviderQuotaResult, RawQuotaBucket } from "../../../core/usage/types.js";
 import { getAntigravityUsage } from "./quota.js";
+import {
+  evaluateAntigravityAccountQuota,
+  getAntigravityWakeUpScopeKey,
+  isAllowedAntigravityQuotaEntry,
+} from "./quotaRouting.js";
 import { refreshGoogleOAuthToken } from "./routes.js";
 import { executeAntigravity } from "./executor.js";
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
@@ -25,6 +32,18 @@ export class AntigravityProvider extends BaseProvider {
 
   public override supportsQuota(): boolean {
     return true;
+  }
+
+  public override filterNormalizedQuotaEntry(key: string, bucket: RawQuotaBucket): boolean {
+    return isAllowedAntigravityQuotaEntry(key, bucket);
+  }
+
+  public override getWakeUpScopeKey(targetModel?: string): string {
+    return getAntigravityWakeUpScopeKey(targetModel);
+  }
+
+  public override evaluateAccountQuota(ctx: QuotaEvaluationContext): ProviderQuotaEvaluation {
+    return evaluateAntigravityAccountQuota(ctx);
   }
 
   public async execute(

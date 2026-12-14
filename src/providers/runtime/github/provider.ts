@@ -38,6 +38,10 @@ export class GitHubProvider extends OpenAiCompatibleProvider {
     return true;
   }
 
+  public override getDefaultCycleHours(_label: string, _resetRemainingMs: number): number | undefined {
+    return 720;
+  }
+
   public async fetchQuota(context: ProviderUsageContext): Promise<RawProviderQuotaResult> {
     return await getGitHubUsage(
       context.account.rawApiKey,

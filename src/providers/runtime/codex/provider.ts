@@ -1,6 +1,11 @@
 import { OpenAiCompatibleProvider } from "../../core/base/openAiProvider.js";
 import type { ModelCallResult, ProviderRequestContext, ProviderProbeContext, ProviderProbeResult } from "../../core/types.js";
-import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
+import type {
+  NormalizedQuotaItem,
+  ProviderUsageContext,
+  RawProviderQuotaResult,
+} from "../../../core/usage/types.js";
+import { filterBaseQuotaBuckets } from "../../../core/router/quotaEvaluation.js";
 import { getCodexUsage } from "./quota.js";
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
 import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor.js";
@@ -17,6 +22,33 @@ export class CodexProvider extends OpenAiCompatibleProvider {
 
   public override supportsQuota(): boolean {
     return true;
+  }
+
+  public override filterRelevantQuotaBuckets(
+    quotas: NormalizedQuotaItem[],
+    targetModel?: string,
+    now: number = Date.now()
+  ): NormalizedQuotaItem[] {
+    const constrained = filterBaseQuotaBuckets(quotas, now);
+    if (constrained.length === 0) return [];
+
+    const modelLower = (targetModel || "").toLowerCase();
+    const hasPrimarySessionOrWeekly = constrained.some((q) =>
+      /^(session\s*\(5h\)|weekly\s*\(7d\))$/i.test(q.label)
+    );
+    if (!hasPrimarySessionOrWeekly) return constrained;
+
+    const filtered = constrained.filter((q) => {
+      const labelLower = q.label.toLowerCase();
+      if (
+        /review/i.test(labelLower) ||
+        (/spark/i.test(labelLower) && !modelLower.includes("spark"))
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return filtered.length > 0 ? filtered : constrained;
   }
 
   public async fetchQuota(context: ProviderUsageContext): Promise<RawProviderQuotaResult> {
