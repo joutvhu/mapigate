@@ -102,8 +102,7 @@ export async function getMistralUsage(
     },
   };
 
-  const orgName = userInfo?.organization?.name || "Personal";
-  const planName = `Mistral Free (${orgName} - $10 Included Allowance)`;
+  const planName = `Mistral Free`;
 
   return {
     plan: planName,
