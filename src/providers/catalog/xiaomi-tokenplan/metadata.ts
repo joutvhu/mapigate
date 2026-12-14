@@ -3,7 +3,11 @@ import { models } from "./models.js";
 
 export const metadata: ProviderRegistryItem = {
   quotaOrder: [
+      "Plan Tokens",
       "Monthly Tokens",
+      "Weekly Tokens",
+      "Session (5h) Tokens",
+      "Compensation Tokens",
       "Weekly Quota"
   ],
   "id": "xiaomi-tokenplan",
@@ -50,6 +54,12 @@ export const metadata: ProviderRegistryItem = {
     { "value": "claude", "label": "Anthropic API (/anthropic/v1/messages) - Recommended" },
     { "value": "openai", "label": "OpenAI API (/v1/chat/completions)" }
   ],
+  "optionalCookie": {
+    "field": "mimoCookie",
+    "label": "MiMo Platform Cookie (Optional)",
+    "placeholder": "userId=...; mimo-mi-st_serviceToken=...; mimo-mi-st_slh=...; mimo-mi-st_ph=...",
+    "hint": "Optional: in DevTools on mimo.mi.com/platform/console/plan-manage, copy the Cookie header from any /platform/api/v1/ request (includes userId, mimo-mi-st_serviceToken, mimo-mi-st_slh, mimo-mi-st_ph) to display live Token Plan quota."
+  },
   "hasProviderSpecificData": true,
   models
 };
