@@ -271,11 +271,13 @@ export function evaluateAntigravityAccountQuota(
     onStaleResetDetected,
   });
 
+  const isWeeklyFull =
+    Boolean(weeklyBucket) && weeklyHasPositivePct && weeklyRem.remainingPct >= 99.9;
+
   const isFullySleeping =
     !agMetrics.isExhausted &&
-    evalRes.activeBucketsCount === 0 &&
-    evalRes.sleepingBucketsCount > 0 &&
-    !isLocallyWoken;
+    !isLocallyWoken &&
+    ((evalRes.activeBucketsCount === 0 && evalRes.sleepingBucketsCount > 0) || isWeeklyFull);
 
   const burnPressure = agMetrics.isExhausted
     ? 0

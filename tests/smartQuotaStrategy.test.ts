@@ -1030,6 +1030,52 @@ test("SmartQuota - Antigravity Weekly-first ignores 5h burn inflation and lets s
   }
 });
 
+test("SmartQuota - Antigravity wakes Weekly 100% accounts via Tier 2 even when resetAt is non-null or < 7d", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Active account in Tier 3 (99% left, 5d 21h remaining -> burnPressure = 1.173 < 1.5)
+  const accActive99 = makeAccount(
+    "acc_ag_active_99",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 0, total: 1000, remainingPercentage: 100, resetAt: now + 5 * 3600 * 1000 },
+      { label: "Gemini (Weekly)", used: 20, total: 4000, remainingPercentage: 99, resetAt: now + (5 * 86400 + 21 * 3600) * 1000 },
+    ],
+    { sortOrder: 0 }
+  );
+
+  // Weekly 100% account with non-null resetAt < 7d (e.g. 5d 12h -> burnPressure = 1.27 < 1.5)
+  const accWeekly100NonNull = makeAccount(
+    "acc_ag_weekly_100_non_null",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 0, total: 1000, remainingPercentage: 100, resetAt: now + 5 * 3600 * 1000 },
+      { label: "Gemini (Weekly)", used: 0, total: 4000, remainingPercentage: 100, resetAt: now + (5 * 86400 + 12 * 3600) * 1000 },
+    ],
+    { sortOrder: 1 }
+  );
+
+  try {
+    const prof99 = SmartQuotaSelector.inspectAccountQuota(accActive99, "antigravity", "gemini-4-hydrogen", now);
+    const prof100 = SmartQuotaSelector.inspectAccountQuota(accWeekly100NonNull, "antigravity", "gemini-4-hydrogen", now);
+
+    assert.equal(prof99.isFullySleeping, false);
+    assert.equal(prof100.isFullySleeping, true, "Weekly 100% must enter Tier 2 regardless of non-null resetAt");
+
+    const picked = SmartQuotaSelector.pickSmartQuotaAccount(
+      "antigravity",
+      [accActive99, accWeekly100NonNull],
+      "gemini-4-hydrogen",
+      undefined,
+      now
+    );
+    assert.equal(picked?.id, "acc_ag_weekly_100_non_null");
+  } finally {
+    SmartQuotaSelector.clear();
+  }
+});
+
 test("SmartQuota - Antigravity still drains 5h when Weekly is 0% (strict or rounded 0%) or absent", () => {
   SmartQuotaSelector.clear();
   const now = 1740000000000;
