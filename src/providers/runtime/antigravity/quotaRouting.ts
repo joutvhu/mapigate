@@ -13,7 +13,6 @@ const ALLOWED_ANTIGRAVITY_KEYS = new Set([
   "gemini_weekly",
   "claude_gpt_session",
   "claude_gpt_weekly",
-  "gemini_4_argon_weekly",
 ]);
 
 const ALLOWED_ANTIGRAVITY_LABELS = new Set([
@@ -21,7 +20,6 @@ const ALLOWED_ANTIGRAVITY_LABELS = new Set([
   "gemini (weekly)",
   "claude & gpt (5h)",
   "claude & gpt (weekly)",
-  "gemini 4 argon (weekly)",
 ]);
 
 export function isAllowedAntigravityQuotaEntry(key: string, bucket: RawQuotaBucket): boolean {
@@ -33,7 +31,6 @@ export function isAllowedAntigravityQuotaEntry(key: string, bucket: RawQuotaBuck
 }
 
 export function getAntigravityWakeUpScopeKey(targetModel?: string): string {
-  if (targetModel && /argon/i.test(targetModel)) return "argon";
   if (targetModel && /claude|gpt/i.test(targetModel)) return "claude_gpt";
   if (targetModel && /gemini/i.test(targetModel)) return "gemini";
   return "default";
@@ -44,38 +41,23 @@ export function getAntigravityTargetBuckets(
   targetModel?: string
 ): { weeklyBucket?: NormalizedQuotaItem; sessionBucket?: NormalizedQuotaItem } {
   const isClaudeGptModel = Boolean(targetModel && /claude|gpt/i.test(targetModel));
-  const isArgonModel = Boolean(targetModel && /argon/i.test(targetModel));
-  const isGeminiModel = Boolean(targetModel && /gemini/i.test(targetModel) && !isArgonModel);
+  const isGeminiModel = Boolean(targetModel && /gemini/i.test(targetModel));
 
   let weeklyBucket: NormalizedQuotaItem | undefined;
   let sessionBucket: NormalizedQuotaItem | undefined;
 
-  if (isArgonModel) {
-    weeklyBucket = quotas.find((q) => /argon/i.test(q.label) && /weekly/i.test(q.label));
-    if (!weeklyBucket) {
-      weeklyBucket = quotas.find(
-        (q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /weekly/i.test(q.label)
-      );
-      sessionBucket = quotas.find(
-        (q) =>
-          /gemini/i.test(q.label) &&
-          !/argon/i.test(q.label) &&
-          /5h|session|daily/i.test(q.label)
-      );
-    }
-  } else if (isClaudeGptModel) {
+  if (isClaudeGptModel) {
     weeklyBucket = quotas.find((q) => /claude|gpt/i.test(q.label) && /weekly/i.test(q.label));
     sessionBucket = quotas.find(
       (q) => /claude|gpt/i.test(q.label) && /5h|session|daily/i.test(q.label)
     );
   } else if (isGeminiModel) {
     weeklyBucket = quotas.find(
-      (q) => /gemini/i.test(q.label) && !/argon/i.test(q.label) && /weekly/i.test(q.label)
+      (q) => /gemini/i.test(q.label) && /weekly/i.test(q.label)
     );
     sessionBucket = quotas.find(
       (q) =>
         /gemini/i.test(q.label) &&
-        !/argon/i.test(q.label) &&
         /5h|session|daily/i.test(q.label)
     );
   } else {

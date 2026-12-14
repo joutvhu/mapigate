@@ -7,8 +7,7 @@ export const metadata: ProviderRegistryItem = {
       "Gemini (5h)",
       "Gemini (Weekly)",
       "Claude & GPT (5h)",
-      "Claude & GPT (Weekly)",
-      "Gemini 4 Argon (Weekly)"
+      "Claude & GPT (Weekly)"
   ],
   "id": "antigravity",
   "name": "Antigravity",

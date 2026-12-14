@@ -185,7 +185,7 @@ test("Antigravity - Exhausted accounts (5h = 0% or weekly-only = 0%) are deprior
     }),
   };
 
-  // Account Exhausted (Weekly-only bucket like Argon): Weekly is 0% with no 5h bucket
+  // Account Exhausted (Weekly-only bucket): Weekly is 0% with no 5h bucket
   const accountExhaustedWeeklyOnly: ProviderAccount = {
     id: "acc_exh_weekly_only",
     providerId: "antigravity",
@@ -197,7 +197,7 @@ test("Antigravity - Exhausted accounts (5h = 0% or weekly-only = 0%) are deprior
       accountId: "acc_exh_weekly_only",
       providerId: "antigravity",
       quotas: [
-        { label: "Gemini 4 Argon (Weekly)", remainingPercentage: 0, used: 4000, total: 4000, resetAt: fixedNow + 30 * 60 * 1000 },
+        { label: "Gemini (Weekly)", remainingPercentage: 0, used: 4000, total: 4000, resetAt: fixedNow + 30 * 60 * 1000 },
       ],
     }),
   };
@@ -216,7 +216,6 @@ test("Antigravity - Exhausted accounts (5h = 0% or weekly-only = 0%) are deprior
       quotas: [
         { label: "Gemini (Weekly)", remainingPercentage: 50, resetAt: fixedNow + 3 * 86400 * 1000 },
         { label: "Gemini (5h)", remainingPercentage: 100, resetAt: fixedNow + 3 * 3600 * 1000 },
-        { label: "Gemini 4 Argon (Weekly)", remainingPercentage: 50, resetAt: fixedNow + 3 * 86400 * 1000 },
       ],
     }),
   };
@@ -225,7 +224,7 @@ test("Antigravity - Exhausted accounts (5h = 0% or weekly-only = 0%) are deprior
   assert.ok(cmp5h > 0, "Healthy account must be preferred over account whose 5h quota is exhausted (0%)");
 
   const cmpArgon = compareAccountsEarliestReset(accountExhaustedWeeklyOnly, accountHealthy, "antigravity", "gemini-4-argon", fixedNow);
-  assert.ok(cmpArgon > 0, "Healthy account must be preferred over weekly-only exhausted account");
+  assert.ok(cmpArgon > 0, "Healthy account must be preferred over weekly-only exhausted Gemini account for Argon model");
 });
 
 test("Antigravity - Leftover 5h quota is utilized when Weekly is 0% (or rounded to 0%)", () => {

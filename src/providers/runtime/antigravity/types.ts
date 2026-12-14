@@ -72,11 +72,7 @@ export const GROUP_CONFIGS: Array<{
   session?: { key: string; displayName: string };
 }> = [
   {
-    pattern: /argon/i,
-    weekly: { key: "gemini_4_argon_weekly", displayName: "Gemini 4 Argon (Weekly)" },
-  },
-  {
-    pattern: /gemini/i,
+    pattern: /gemini|argon/i,
     weekly: { key: "gemini_weekly", displayName: "Gemini (Weekly)" },
     session: { key: "gemini_session", displayName: "Gemini (5h)" },
   },

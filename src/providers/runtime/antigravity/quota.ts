@@ -125,7 +125,7 @@ export async function getAntigravityUsage(
     try {
       const weeklyQuotas = await fetchAntigravityWeeklyQuota(accessToken, projectId, options);
       if (isFreeTier) {
-        for (const k of ["gemini_weekly", "claude_gpt_weekly", "gemini_4_argon_weekly"]) {
+        for (const k of ["gemini_weekly", "claude_gpt_weekly"]) {
           if (weeklyQuotas[k]) quotas[k] = weeklyQuotas[k];
         }
       } else {
@@ -136,7 +136,6 @@ export async function getAntigravityUsage(
           "gemini_weekly",
           "claude_gpt_session",
           "claude_gpt_weekly",
-          "gemini_4_argon_weekly",
         ]) {
           if (weeklyQuotas[key]) quotas[key] = weeklyQuotas[key];
         }
@@ -161,7 +160,7 @@ function reconcileModelQuotasIntoWeekly(
   const entries = Object.entries(modelQuotas).map(
     ([key, quota]) => [key.startsWith("model:") ? key.slice(6) : key, quota] as [string, RawQuotaBucket]
   );
-  const geminiModels = entries.filter(([k]) => k.startsWith("gemini-") && !k.includes("image") && !k.includes("argon"));
+  const geminiModels = entries.filter(([k]) => k.startsWith("gemini-") && !k.includes("image"));
   const claudeModels = entries.filter(([k]) => k.startsWith("claude-"));
 
   if (!weeklyQuotas.gemini_session && geminiModels.length > 0) {
