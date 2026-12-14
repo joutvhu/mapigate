@@ -33,6 +33,7 @@ import { metadata as plamo } from "../../catalog/plamo/metadata.js";
 import { metadata as poolside } from "../../catalog/poolside/metadata.js";
 import { metadata as predibase } from "../../catalog/predibase/metadata.js";
 import { metadata as qoder } from "../../runtime/qoder/metadata.js";
+import { metadata as qwencloud } from "../../runtime/qwencloud/metadata.js";
 import { metadata as reka } from "../../catalog/reka/metadata.js";
 import { metadata as runcrate } from "../../catalog/runcrate/metadata.js";
 import { metadata as sail } from "../../catalog/sail/metadata.js";
@@ -40,7 +41,6 @@ import { metadata as sambanova } from "../../catalog/sambanova/metadata.js";
 import { metadata as sarvam } from "../../catalog/sarvam/metadata.js";
 import { metadata as scaleway } from "../../catalog/scaleway/metadata.js";
 import { metadata as sealion } from "../../catalog/sealion/metadata.js";
-import { metadata as sensenova } from "../../catalog/sensenova/metadata.js";
 
 export const metadataChunk3: Record<string, ProviderRegistryItem> = {
   "minimax": minimax,
@@ -75,6 +75,7 @@ export const metadataChunk3: Record<string, ProviderRegistryItem> = {
   "poolside": poolside,
   "predibase": predibase,
   "qoder": qoder,
+  "qwencloud": qwencloud,
   "reka": reka,
   "runcrate": runcrate,
   "sail": sail,
@@ -82,5 +83,4 @@ export const metadataChunk3: Record<string, ProviderRegistryItem> = {
   "sarvam": sarvam,
   "scaleway": scaleway,
   "sealion": sealion,
-  "sensenova": sensenova,
 };

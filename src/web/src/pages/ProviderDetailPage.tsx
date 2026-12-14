@@ -1539,6 +1539,8 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
             noAuth: (registryItem as any)?.noAuth,
             supportsAutoImport: (registryItem as any)?.supportsAutoImport,
             autoImportHint: (registryItem as any)?.autoImportHint,
+            optionalCookie: registryItem?.optionalCookie || provider.optionalCookie,
+            optionalEndpoint: registryItem?.optionalEndpoint || provider.optionalEndpoint,
           }}
           existingNames={connections.map((c) => c.name)}
           onClose={() => setShowAddModal(false)}

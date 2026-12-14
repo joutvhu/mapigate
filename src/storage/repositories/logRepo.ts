@@ -194,4 +194,62 @@ export class LogRepository {
 
     return Math.max(0, Number(row?.total || 0));
   }
+
+  public static getPerModelTokensForAccount(
+    accountId: string,
+    providerId?: string
+  ): Array<{ model: string; totalTokens: number }> {
+    if (!accountId && !providerId) return [];
+    const db = getDatabase();
+
+    const hasDailyForAccount = accountId
+      ? Boolean(
+          db.get<{ c: number }>(
+            "SELECT 1 as c FROM daily_usage_stats WHERE account_id = ? LIMIT 1",
+            accountId
+          )
+        )
+      : false;
+
+    const rows = accountId
+      ? hasDailyForAccount
+        ? db.all<{ model: string; total_tokens: number }>(
+            `SELECT
+               COALESCE(NULLIF(actual_model, ''), 'unknown') AS model,
+               COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS total_tokens
+             FROM daily_usage_stats
+             WHERE account_id = ?
+             GROUP BY COALESCE(NULLIF(actual_model, ''), 'unknown')
+             HAVING total_tokens > 0
+             ORDER BY total_tokens DESC`,
+            accountId
+          )
+        : db.all<{ model: string; total_tokens: number }>(
+            `SELECT
+               COALESCE(NULLIF(actual_model, ''), NULLIF(requested_model, ''), 'unknown') AS model,
+               COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS total_tokens
+             FROM request_logs
+             WHERE account_id = ?
+             GROUP BY COALESCE(NULLIF(actual_model, ''), NULLIF(requested_model, ''), 'unknown')
+             HAVING total_tokens > 0
+             ORDER BY total_tokens DESC`,
+            accountId
+          )
+      : db.all<{ model: string; total_tokens: number }>(
+          `SELECT
+             COALESCE(NULLIF(actual_model, ''), NULLIF(requested_model, ''), 'unknown') AS model,
+             COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS total_tokens
+           FROM request_logs
+           WHERE provider_id = ?
+           GROUP BY COALESCE(NULLIF(actual_model, ''), NULLIF(requested_model, ''), 'unknown')
+           HAVING total_tokens > 0
+           ORDER BY total_tokens DESC`,
+          providerId || ""
+        );
+
+    return rows.map((r) => ({
+      model: r.model,
+      totalTokens: Math.max(0, Number(r.total_tokens || 0)),
+    }));
+  }
 }

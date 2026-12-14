@@ -1,4 +1,9 @@
 import { PROVIDER_REGISTRY } from "../../../shared/constants/providerRegistry";
+import type {
+  ProviderCustomEndpointConfig,
+  ProviderOptionalCookieConfig,
+  ProviderRegion,
+} from "../../../providers/core/types";
 
 export interface ProviderItem {
   id: string;
@@ -20,6 +25,10 @@ export interface ProviderItem {
   noAuth?: boolean;
   supportsAutoImport?: boolean;
   autoImportHint?: string;
+  regions?: ProviderRegion[];
+  defaultRegion?: string;
+  optionalCookie?: ProviderOptionalCookieConfig;
+  optionalEndpoint?: ProviderCustomEndpointConfig;
 }
 
 const registryList = Object.values(PROVIDER_REGISTRY).filter(
@@ -124,6 +133,10 @@ export const FREE_TIER_PROVIDERS_LIST: ProviderItem[] = registryList
     noAuth: p.noAuth,
     supportsAutoImport: p.supportsAutoImport,
     autoImportHint: p.autoImportHint,
+    regions: p.regions,
+    defaultRegion: p.defaultRegion,
+    optionalCookie: p.optionalCookie,
+    optionalEndpoint: p.optionalEndpoint,
   }));
 
 // Priority 2: OAuth & Managed IDE Providers (excluding those already in Free Tier)
@@ -149,6 +162,10 @@ export const OAUTH_PROVIDERS_LIST: ProviderItem[] = registryList
     noAuth: p.noAuth,
     supportsAutoImport: p.supportsAutoImport,
     autoImportHint: p.autoImportHint,
+    regions: p.regions,
+    defaultRegion: p.defaultRegion,
+    optionalCookie: p.optionalCookie,
+    optionalEndpoint: p.optionalEndpoint,
   }));
 
 // Priority 3: Direct API Key Providers (excluding Free Tier and OAuth)
@@ -174,6 +191,10 @@ export const API_KEY_PROVIDERS_LIST: ProviderItem[] = registryList
     noAuth: p.noAuth,
     supportsAutoImport: p.supportsAutoImport,
     autoImportHint: p.autoImportHint,
+    regions: p.regions,
+    defaultRegion: p.defaultRegion,
+    optionalCookie: p.optionalCookie,
+    optionalEndpoint: p.optionalEndpoint,
   }));
 
 export interface CliToolItem {

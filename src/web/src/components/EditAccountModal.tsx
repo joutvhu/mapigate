@@ -58,6 +58,10 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
   const [bedrockAccessKeyId, setBedrockAccessKeyId] = useState("");
   const [bedrockSessionToken, setBedrockSessionToken] = useState("");
   const [aliCustomUrl, setAliCustomUrl] = useState("");
+  const [optionalCookieValue, setOptionalCookieValue] = useState("");
+  const [hasExistingCookie, setHasExistingCookie] = useState(false);
+  const [clearExistingCookie, setClearExistingCookie] = useState(false);
+  const [showOptionalCookie, setShowOptionalCookie] = useState(false);
 
   const pId = (account?.providerId || "").toLowerCase();
   const regProvider = getRegistryProvider(account?.providerId || "");
@@ -80,6 +84,17 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
   const isBedrock = pId === "bedrock" || pId.includes("bedrock");
   const isXiaomiTokenPlan = pId === "xiaomi-tokenplan";
   const isAlibaba = pId === "alicode" || pId === "alibaba";
+  const optionalEndpointCfg =
+    regProvider?.optionalEndpoint ||
+    (isAlibaba
+      ? {
+          field: "baseUrl",
+          label: "Dedicated Workspace Endpoint URL",
+          placeholder: "e.g. https://ws-xxx.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+          hint: "Required if your API key was created inside an Alibaba Model Studio custom workspace.",
+        }
+      : undefined);
+  const optionalCookieCfg = regProvider?.optionalCookie;
 
   const availableRegions: { id: string; label: string }[] = React.useMemo(
     () =>
@@ -121,7 +136,13 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
       setSelectedRegion(
         psd.region || (availableRegions.length > 0 ? availableRegions[0].id : "sgp")
       );
-      setAliCustomUrl(psd.baseUrl || "");
+      const endpointField = optionalEndpointCfg?.field || "baseUrl";
+      setAliCustomUrl(psd[endpointField] || "");
+      const cookieField = optionalCookieCfg?.field || "cookie";
+      setHasExistingCookie(Boolean(psd[cookieField]));
+      setClearExistingCookie(false);
+      setOptionalCookieValue("");
+      setShowOptionalCookie(false);
 
       const isStatic = Boolean(psd.accessKeyId);
       setBedrockMode(isStatic ? "static" : "profile");
@@ -164,13 +185,26 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
           sessionToken: bedrockSessionToken.trim() || undefined,
         };
       }
-    } else if (isXiaomiTokenPlan || availableRegions.length > 0) {
-      customPsd.region = selectedRegion;
-      if (isAlibaba) {
+    } else if (isXiaomiTokenPlan || availableRegions.length > 0 || optionalEndpointCfg || optionalCookieCfg) {
+      if (isXiaomiTokenPlan || availableRegions.length > 0) {
+        customPsd.region = selectedRegion;
+      }
+      if (optionalEndpointCfg) {
+        const epField = optionalEndpointCfg.field || "baseUrl";
         if (aliCustomUrl.trim()) {
-          customPsd.baseUrl = aliCustomUrl.trim();
-        } else if (existingPsd.baseUrl) {
-          delete existingPsd.baseUrl;
+          customPsd[epField] = aliCustomUrl.trim();
+        } else if (existingPsd[epField] !== undefined) {
+          customPsd[epField] = null;
+        }
+      }
+      if (optionalCookieCfg) {
+        const cookieField = optionalCookieCfg.field || "cookie";
+        if (optionalCookieValue.trim()) {
+          customPsd[cookieField] = optionalCookieValue.trim();
+        } else if (clearExistingCookie) {
+          customPsd[cookieField] = null;
+        } else if (hasExistingCookie && existingPsd[cookieField] !== undefined) {
+          customPsd[cookieField] = "••••••••";
         }
       }
     }
@@ -526,22 +560,113 @@ export const EditAccountModal: React.FC<EditAccountModalProps> = ({
                   triggerClassName="bg-[#0A0D14] font-mono text-xs py-2"
                 />
               </div>
-              {isAlibaba && (
+              {optionalEndpointCfg && (
                 <div className="space-y-1">
                   <label className="block text-slate-400 text-xs">
-                    Dedicated Workspace Endpoint URL <span className="text-slate-500">(Optional)</span>
+                    {optionalEndpointCfg.label} <span className="text-slate-500">(Optional)</span>
                   </label>
                   <input
                     type="text"
                     value={aliCustomUrl}
                     onChange={(e) => setAliCustomUrl(e.target.value)}
-                    placeholder="e.g. https://ws-xxx.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+                    placeholder={optionalEndpointCfg.placeholder || "https://..."}
                     className="w-full bg-[#0A0D14] border border-[#1E293B] text-slate-100 px-3 py-1.5 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-xs"
                   />
-                  <p className="text-[11px] text-slate-400">
-                    Required if your API key was created inside an Alibaba Model Studio custom workspace.
-                  </p>
+                  {optionalEndpointCfg.hint && (
+                    <p className="text-[11px] text-slate-400">{optionalEndpointCfg.hint}</p>
+                  )}
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* Standalone Optional Endpoint (for providers without region selector) */}
+          {!isXiaomiTokenPlan && availableRegions.length === 0 && optionalEndpointCfg && (
+            <div className="space-y-1">
+              <label className="block text-slate-300 font-medium text-xs">
+                {optionalEndpointCfg.label} <span className="text-slate-500">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={aliCustomUrl}
+                onChange={(e) => setAliCustomUrl(e.target.value)}
+                placeholder={optionalEndpointCfg.placeholder || "https://..."}
+                className="w-full bg-[#0A0D14] border border-[#1E293B] text-slate-100 px-3 py-1.5 rounded-lg focus:outline-none focus:border-blue-500 font-mono text-xs"
+              />
+              {optionalEndpointCfg.hint && (
+                <p className="text-[11px] text-slate-400">{optionalEndpointCfg.hint}</p>
+              )}
+            </div>
+          )}
+
+          {/* Declarative Optional Cookie / Session Field */}
+          {optionalCookieCfg && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-slate-300 font-medium">
+                  {optionalCookieCfg.label}
+                </label>
+                <div className="flex items-center gap-2">
+                  {hasExistingCookie && !clearExistingCookie && !optionalCookieValue.trim() && (
+                    <>
+                      <span className="text-emerald-400 text-[11px]">Saved (leave blank to keep)</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClearExistingCookie(true);
+                          setOptionalCookieValue("");
+                        }}
+                        className="text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {clearExistingCookie && !optionalCookieValue.trim() && (
+                    <>
+                      <span className="text-rose-400 text-[11px]">Will remove on save</span>
+                      <button
+                        type="button"
+                        onClick={() => setClearExistingCookie(false)}
+                        className="text-[11px] text-blue-400 hover:text-blue-300 cursor-pointer"
+                      >
+                        Undo
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="relative">
+                <input
+                  type={showOptionalCookie ? "text" : "password"}
+                  value={optionalCookieValue}
+                  onChange={(e) => {
+                    setOptionalCookieValue(e.target.value);
+                    if (e.target.value.trim()) {
+                      setClearExistingCookie(false);
+                    }
+                  }}
+                  placeholder={
+                    hasExistingCookie && !clearExistingCookie
+                      ? "Enter new cookie to overwrite saved value..."
+                      : optionalCookieCfg.placeholder || "Optional session cookie..."
+                  }
+                  className="w-full bg-[#0A0D14] border border-[#1E293B] text-slate-100 pl-3 pr-9 py-2 rounded-xl focus:outline-none focus:border-blue-500 transition-colors font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowOptionalCookie(!showOptionalCookie)}
+                  tabIndex={-1}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
+                  title={showOptionalCookie ? "Hide cookie" : "Show cookie"}
+                >
+                  <span className="material-symbols-outlined text-[16px]">
+                    {showOptionalCookie ? "visibility_off" : "visibility"}
+                  </span>
+                </button>
+              </div>
+              {optionalCookieCfg.hint && (
+                <p className="text-[11px] text-slate-400">{optionalCookieCfg.hint}</p>
               )}
             </div>
           )}

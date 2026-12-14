@@ -534,12 +534,16 @@ providerRouter.put("/:id/accounts/:accountId", (req, res) => {
       return;
     }
 
-    // Preserve existing secrets if UI sent back masked placeholder
+    // Preserve existing secrets if UI sent back masked placeholder, delete keys explicitly set to null
     let mergedPsd = providerSpecificData;
-    if (providerSpecificData && typeof providerSpecificData === "object" && existing.providerSpecificData) {
-      mergedPsd = { ...existing.providerSpecificData };
+    if (providerSpecificData && typeof providerSpecificData === "object") {
+      mergedPsd = existing.providerSpecificData ? { ...existing.providerSpecificData } : {};
       for (const [k, v] of Object.entries(providerSpecificData)) {
-        if (v === "••••••••" && existing.providerSpecificData[k]) {
+        if (v === "••••••••" && existing.providerSpecificData?.[k]) {
+          continue;
+        }
+        if (v === null || v === undefined) {
+          delete mergedPsd[k];
           continue;
         }
         mergedPsd[k] = v;

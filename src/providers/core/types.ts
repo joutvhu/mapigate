@@ -40,6 +40,20 @@ export interface ProviderNotice {
   text?: string;
 }
 
+export interface ProviderOptionalCookieConfig {
+  field?: string;
+  label: string;
+  placeholder?: string;
+  hint?: string;
+}
+
+export interface ProviderCustomEndpointConfig {
+  field?: string;
+  label: string;
+  placeholder?: string;
+  hint?: string;
+}
+
 export interface ProviderOAuthConfig {
   clientId?: string;
   clientSecret?: string;
@@ -99,6 +113,8 @@ export interface ProviderRegistryItem {
   credentialForm?: "aws" | string;
   apiKeyOptionalWith?: string;
   hasProviderSpecificData?: boolean;
+  optionalCookie?: ProviderOptionalCookieConfig;
+  optionalEndpoint?: ProviderCustomEndpointConfig;
   oauth?: ProviderOAuthConfig;
   models: RegistryModel[];
   passthroughModels?: boolean;

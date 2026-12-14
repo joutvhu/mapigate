@@ -764,7 +764,12 @@ export class ProviderRepository {
     const newIsActive = updates.isActive !== undefined ? (updates.isActive ? 1 : 0) : existing.is_active;
     let newPsd = existing.provider_specific_data;
     if (updates.providerSpecificData !== undefined) {
-      const mergedPsd: Record<string, any> = { ...updates.providerSpecificData };
+      const mergedPsd: Record<string, any> = {};
+      for (const [k, v] of Object.entries(updates.providerSpecificData)) {
+        if (v !== null && v !== undefined) {
+          mergedPsd[k] = v;
+        }
+      }
       if (existing.provider_specific_data) {
         const existingPsd = deserializePsd(existing.provider_specific_data);
         if (existingPsd) {
@@ -775,7 +780,7 @@ export class ProviderRepository {
           }
         }
       }
-      newPsd = serializePsd(mergedPsd);
+      newPsd = Object.keys(mergedPsd).length > 0 ? serializePsd(mergedPsd) : null;
     }
 
     db.run(

@@ -32,6 +32,7 @@ import Prov_plamo from "../../catalog/plamo/provider.js";
 import Prov_poolside from "../../catalog/poolside/provider.js";
 import Prov_predibase from "../../catalog/predibase/provider.js";
 import Prov_qoder from "../../runtime/qoder/provider.js";
+import Prov_qwencloud from "../../runtime/qwencloud/provider.js";
 import Prov_reka from "../../catalog/reka/provider.js";
 import Prov_runcrate from "../../catalog/runcrate/provider.js";
 import Prov_sail from "../../catalog/sail/provider.js";
@@ -39,7 +40,6 @@ import Prov_sambanova from "../../catalog/sambanova/provider.js";
 import Prov_sarvam from "../../catalog/sarvam/provider.js";
 import Prov_scaleway from "../../catalog/scaleway/provider.js";
 import Prov_sealion from "../../catalog/sealion/provider.js";
-import Prov_sensenova from "../../catalog/sensenova/provider.js";
 
 export function registerRuntimeChunk3(registry: { register(p: any): void }): void {
   registry.register(new Prov_minimax());
@@ -74,6 +74,7 @@ export function registerRuntimeChunk3(registry: { register(p: any): void }): voi
   registry.register(new Prov_poolside());
   registry.register(new Prov_predibase());
   registry.register(new Prov_qoder());
+  registry.register(new Prov_qwencloud());
   registry.register(new Prov_reka());
   registry.register(new Prov_runcrate());
   registry.register(new Prov_sail());
@@ -81,5 +82,4 @@ export function registerRuntimeChunk3(registry: { register(p: any): void }): voi
   registry.register(new Prov_sarvam());
   registry.register(new Prov_scaleway());
   registry.register(new Prov_sealion());
-  registry.register(new Prov_sensenova());
 }

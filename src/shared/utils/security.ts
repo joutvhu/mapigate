@@ -67,7 +67,8 @@ export function isSensitiveKey(key: string): boolean {
     normalized.endsWith("secret") ||
     normalized.endsWith("password") ||
     normalized.endsWith("privatekey") ||
-    normalized.endsWith("apikey")
+    normalized.endsWith("apikey") ||
+    normalized.endsWith("cookie")
   ) {
     return true;
   }

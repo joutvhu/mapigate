@@ -1,0 +1,25 @@
+import type { RegistryModel } from "../../core/types.js";
+
+export const models: RegistryModel[] = [
+  { id: "qwen4-max", name: "Qwen4 Max", isDefault: false, contextLength: 262144 },
+  { id: "qwen4-35b-a3b", name: "Qwen4 35B A3B", isDefault: false, contextLength: 262144 },
+  { id: "qwen3.8-max", name: "Qwen3.8 Max", isDefault: true, contextLength: 1000000 },
+  { id: "qwen3.8-max-preview", name: "Qwen3.8 Max Preview", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3.8-flash", name: "Qwen3.8 Flash", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3.7-max", name: "Qwen3.7 Max", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3.7-plus", name: "Qwen3.7 Plus", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3.6-max", name: "Qwen3.6 Max", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3.6-max-0902", name: "Qwen3.6 Max 0902", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3.6-plus", name: "Qwen3.6 Plus", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3.6-flash", name: "Qwen3.6 Flash", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3.6-2.4t-a95b", name: "Qwen3.6 2.4T A95B", isDefault: false, contextLength: 262144 },
+  { id: "qwen3.6-27b", name: "Qwen3.6 27B", isDefault: false, contextLength: 262144 },
+  { id: "qwen3.5-plus", name: "Qwen3.5 Plus", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3-coder-next", name: "Qwen3 Coder Next", isDefault: false, contextLength: 1000000 },
+  { id: "qwen3-coder-plus", name: "Qwen3 Coder Plus", isDefault: false, contextLength: 1000000 },
+  { id: "glm-5.4", name: "GLM 5.4", isDefault: false, contextLength: 1000000 },
+  { id: "glm-5.2", name: "GLM 5.2", isDefault: false, contextLength: 1000000 },
+  { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", isDefault: false, contextLength: 1000000 },
+  { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", isDefault: false, contextLength: 1000000 },
+  { id: "deepseek-v4-flash-0731", name: "DeepSeek V4 Flash 0731", isDefault: false, contextLength: 1000000 },
+];

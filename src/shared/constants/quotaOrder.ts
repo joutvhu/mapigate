@@ -142,6 +142,27 @@ const FALLBACK_QUOTA_ORDER_MAP: Record<string, string[]> = {
     "Autocomplete",
     "Fast Requests",
   ],
+  qwencloud: [
+    "Team Credits",
+    "Session (5h)",
+    "Weekly (7d)",
+    "Monthly",
+    "Free Allowance",
+  ],
+  "qwen-cloud": [
+    "Team Credits",
+    "Session (5h)",
+    "Weekly (7d)",
+    "Monthly",
+    "Free Allowance",
+  ],
+  "qwen-cloud-token-plan": [
+    "Team Credits",
+    "Session (5h)",
+    "Weekly (7d)",
+    "Monthly",
+    "Free Allowance",
+  ],
 };
 
 /**

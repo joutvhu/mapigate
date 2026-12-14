@@ -1,9 +1,19 @@
 import { Router } from "express";
 import { QuotaService } from "../../core/usage/quotaService.js";
+import type { AccountQuotaResult } from "../../core/usage/types.js";
 import { ProviderRepository } from "../../storage/repositories/providerRepo.js";
+import { maskSensitivePsd } from "../../shared/utils/security.js";
 
 export const quotaRouter = Router();
 const quotaService = QuotaService.getInstance();
+
+function maskQuotaResult(item: AccountQuotaResult): AccountQuotaResult {
+  if (!item.providerSpecificData) return item;
+  return {
+    ...item,
+    providerSpecificData: maskSensitivePsd(item.providerSpecificData),
+  };
+}
 
 // GET /api/quota - List cached/current quota for all accounts
 quotaRouter.get("/", async (req, res) => {
@@ -12,11 +22,11 @@ quotaRouter.get("/", async (req, res) => {
   try {
     if (cachedOnly) {
       const cached = quotaService.getCachedQuotasForAllAccounts();
-      res.json(cached);
+      res.json(cached.map(maskQuotaResult));
       return;
     }
     const results = await quotaService.fetchQuotaForAllAccounts(force);
-    res.json(results);
+    res.json(results.map(maskQuotaResult));
   } catch (err: any) {
     res.status(500).json({ error: err.message || "Failed to fetch quotas" });
   }
@@ -28,7 +38,7 @@ quotaRouter.get("/:accountId", async (req, res) => {
   const force = req.query.force !== "false";
   try {
     const result = await quotaService.fetchQuotaForAccount(accountId, force);
-    res.json(result);
+    res.json(maskQuotaResult(result));
   } catch (err: any) {
     res.status(500).json({ error: err.message || "Failed to fetch account quota" });
   }
@@ -39,7 +49,7 @@ quotaRouter.post("/batch-refresh", async (req, res) => {
   const { accountIds } = req.body || {};
   try {
     const results = await quotaService.batchRefresh(accountIds);
-    res.json(results);
+    res.json(results.map(maskQuotaResult));
   } catch (err: any) {
     res.status(500).json({ error: err.message || "Failed to batch refresh quotas" });
   }
@@ -87,12 +97,17 @@ quotaRouter.put("/accounts/:accountId", async (req, res) => {
     }
 
     let mergedPsd = providerSpecificData;
-    if (providerSpecificData && typeof providerSpecificData === "object" && existing.providerSpecificData) {
-      mergedPsd = { ...existing.providerSpecificData, ...providerSpecificData };
+    if (providerSpecificData && typeof providerSpecificData === "object") {
+      mergedPsd = existing.providerSpecificData ? { ...existing.providerSpecificData } : {};
       for (const [k, v] of Object.entries(providerSpecificData)) {
-        if (v === "••••••••" && existing.providerSpecificData[k] !== undefined) {
-          mergedPsd[k] = existing.providerSpecificData[k];
+        if (v === "••••••••" && existing.providerSpecificData?.[k] !== undefined) {
+          continue;
         }
+        if (v === null || v === undefined) {
+          delete mergedPsd[k];
+          continue;
+        }
+        mergedPsd[k] = v;
       }
     }
 
@@ -105,7 +120,7 @@ quotaRouter.put("/accounts/:accountId", async (req, res) => {
 
     // Re-fetch updated quota for this account
     const updatedQuota = await quotaService.fetchQuotaForAccount(accountId, true);
-    res.json({ success: true, account: updatedQuota });
+    res.json({ success: true, account: maskQuotaResult(updatedQuota) });
   } catch (err: any) {
     res.status(500).json({ error: err.message || "Failed to update account" });
   }

@@ -25,6 +25,18 @@ interface AddAccountModalProps {
     noAuth?: boolean;
     supportsAutoImport?: boolean;
     autoImportHint?: string;
+    optionalCookie?: {
+      field?: string;
+      label: string;
+      placeholder?: string;
+      hint?: string;
+    };
+    optionalEndpoint?: {
+      field?: string;
+      label: string;
+      placeholder?: string;
+      hint?: string;
+    };
   };
   existingNames?: string[];
   onClose: () => void;
@@ -59,6 +71,17 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   const isCookie = pId === "grok-web" || pId === "iflow";
   const isXiaomiTokenPlan = pId === "xiaomi-tokenplan";
   const isAlibaba = pId === "alicode" || pId === "alibaba";
+  const optionalEndpointCfg =
+    provider.optionalEndpoint ||
+    (isAlibaba
+      ? {
+          field: "baseUrl",
+          label: "Dedicated Workspace Endpoint URL",
+          placeholder: "e.g. https://ws-xxx.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+          hint: "Required if your API key was created inside an Alibaba Model Studio custom workspace.",
+        }
+      : undefined);
+  const optionalCookieCfg = provider.optionalCookie;
 
   const availableRegions: { id: string; label: string }[] = useMemo(
     () =>
@@ -97,8 +120,10 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   const [azureOrganization, setAzureOrganization] = useState("");
   const [cfAccountId, setCfAccountId] = useState("");
 
-  // Alibaba Workspace / Endpoint URL
+  // Alibaba / Custom Workspace Endpoint URL & Optional Cookie
   const [aliCustomUrl, setAliCustomUrl] = useState("");
+  const [optionalCookieValue, setOptionalCookieValue] = useState("");
+  const [showOptionalCookie, setShowOptionalCookie] = useState(false);
 
   // Bedrock
   const [bedrockMode, setBedrockMode] = useState<"profile" | "static">("profile");
@@ -140,6 +165,8 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
     setAzureOrganization("");
     setCfAccountId("");
     setAliCustomUrl("");
+    setOptionalCookieValue("");
+    setShowOptionalCookie(false);
     setBedrockMode("profile");
     setBedrockProfile("");
     setBedrockRegion("us-east-1");
@@ -239,12 +266,18 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
         sessionToken: bedrockSessionToken.trim() || undefined,
       };
     }
-    if (isXiaomiTokenPlan || availableRegions.length > 0) {
-      const out: Record<string, any> = { region: selectedRegion };
-      if (isAlibaba && aliCustomUrl.trim()) {
-        out.baseUrl = aliCustomUrl.trim();
+    if (isXiaomiTokenPlan || availableRegions.length > 0 || optionalEndpointCfg || optionalCookieCfg) {
+      const out: Record<string, any> = {};
+      if (isXiaomiTokenPlan || availableRegions.length > 0) {
+        out.region = selectedRegion;
       }
-      return out;
+      if (optionalEndpointCfg && aliCustomUrl.trim()) {
+        out[optionalEndpointCfg.field || "baseUrl"] = aliCustomUrl.trim();
+      }
+      if (optionalCookieCfg && optionalCookieValue.trim()) {
+        out[optionalCookieCfg.field || "cookie"] = optionalCookieValue.trim();
+      }
+      return Object.keys(out).length > 0 ? out : undefined;
     }
     return undefined;
   };
@@ -610,22 +643,41 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
                     Token Plan keys are cluster-specific — select the region matching your subscription.
                   </p>
                 )}
-                {isAlibaba && (
+                {optionalEndpointCfg && (
                   <div className="pt-2 border-t border-[#1E293B]/70 mt-2 space-y-1">
                     <label className="block text-slate-400 text-xs">
-                      Dedicated Workspace Endpoint URL <span className="text-slate-500">(Optional)</span>
+                      {optionalEndpointCfg.label} <span className="text-slate-500">(Optional)</span>
                     </label>
                     <input
                       type="text"
                       value={aliCustomUrl}
                       onChange={(e) => setAliCustomUrl(e.target.value)}
-                      placeholder="e.g. https://ws-xxx.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+                      placeholder={optionalEndpointCfg.placeholder || "https://..."}
                       className="w-full bg-[#0F1420] border border-[#1E293B] rounded-xl px-3 py-1.5 text-white font-mono text-xs focus:outline-none focus:border-blue-500"
                     />
-                    <p className="text-[11px] text-slate-400">
-                      Required if your API key was created inside an Alibaba Model Studio custom workspace.
-                    </p>
+                    {optionalEndpointCfg.hint && (
+                      <p className="text-[11px] text-slate-400">{optionalEndpointCfg.hint}</p>
+                    )}
                   </div>
+                )}
+              </div>
+            )}
+
+            {/* Standalone Optional Endpoint (for providers without region selector) */}
+            {!isXiaomiTokenPlan && availableRegions.length === 0 && optionalEndpointCfg && (
+              <div className="space-y-1 p-3.5 bg-[#0A0D14] border border-[#1E293B] rounded-xl">
+                <label className="block text-slate-300 font-medium text-xs">
+                  {optionalEndpointCfg.label} <span className="text-slate-500">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={aliCustomUrl}
+                  onChange={(e) => setAliCustomUrl(e.target.value)}
+                  placeholder={optionalEndpointCfg.placeholder || "https://..."}
+                  className="w-full bg-[#0F1420] border border-[#1E293B] rounded-xl px-3 py-1.5 text-white font-mono text-xs focus:outline-none focus:border-blue-500"
+                />
+                {optionalEndpointCfg.hint && (
+                  <p className="text-[11px] text-slate-400">{optionalEndpointCfg.hint}</p>
                 )}
               </div>
             )}
@@ -887,6 +939,41 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
                     {validating ? "Checking..." : "Check"}
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Declarative Optional Cookie / Session Field */}
+            {optionalCookieCfg && (
+              <div className="space-y-1.5 p-3.5 bg-[#0A0D14] border border-[#1E293B] rounded-xl">
+                <div className="flex items-center justify-between">
+                  <label className="block text-slate-300 font-medium">
+                    {optionalCookieCfg.label}
+                  </label>
+                  <span className="text-slate-500 text-[11px]">Encrypted at rest</span>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showOptionalCookie ? "text" : "password"}
+                    value={optionalCookieValue}
+                    onChange={(e) => setOptionalCookieValue(e.target.value)}
+                    placeholder={optionalCookieCfg.placeholder || "Optional session cookie..."}
+                    className="w-full bg-[#0F1420] border border-[#1E293B] rounded-xl pl-3 pr-9 py-2 text-white focus:outline-none focus:border-blue-500 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOptionalCookie(!showOptionalCookie)}
+                    tabIndex={-1}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
+                    title={showOptionalCookie ? "Hide cookie" : "Show cookie"}
+                  >
+                    <span className="material-symbols-outlined text-[16px]">
+                      {showOptionalCookie ? "visibility_off" : "visibility"}
+                    </span>
+                  </button>
+                </div>
+                {optionalCookieCfg.hint && (
+                  <p className="text-[11px] text-slate-400">{optionalCookieCfg.hint}</p>
+                )}
               </div>
             )}
 
