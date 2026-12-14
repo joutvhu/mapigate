@@ -116,11 +116,30 @@ export function detectClientToolId(
   return "";
 }
 
+function extractClaudeMetadataSessionId(userId: unknown): string | undefined {
+  if (typeof userId !== "string" || !userId.trim()) return undefined;
+  const trimmed = userId.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed?.session_id === "string" && parsed.session_id.trim()) {
+        return parsed.session_id.trim();
+      }
+    } catch {}
+  }
+  const sessionMatch = trimmed.match(/(?:^|_)session_([a-zA-Z0-9-]+)$/);
+  if (sessionMatch?.[1]) {
+    return sessionMatch[1];
+  }
+  return undefined;
+}
+
 export function extractSessionId(req?: any, body?: any): string | undefined {
   const headerSessionId =
     req?.headers?.["x-session-id"] ||
     req?.headers?.["session-id"] ||
-    req?.headers?.["x-amp-thread-id"];
+    req?.headers?.["x-amp-thread-id"] ||
+    req?.headers?.["x-claude-code-session-id"];
   if (typeof headerSessionId === "string" && headerSessionId.trim()) {
     return headerSessionId.trim();
   }
@@ -133,7 +152,9 @@ export function extractSessionId(req?: any, body?: any): string | undefined {
     body?.conversation_id ||
     body?.sessionId ||
     body?.session_id ||
-    body?._clientSessionId;
+    body?._clientSessionId ||
+    body?.prompt_cache_key ||
+    extractClaudeMetadataSessionId(body?.metadata?.user_id);
   if (typeof clientBodyId === "string" && clientBodyId.trim()) {
     return clientBodyId.trim();
   }

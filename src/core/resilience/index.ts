@@ -20,7 +20,7 @@ import {
   repairRejectedHistoryRecord,
   proposeRequestCorrection,
 } from "./requestCorrector.js";
-import { parseRateLimitHeaders } from "../../shared/utils/rateLimitParser.js";
+import { parseRateLimitHeaders, parseRateLimitBody } from "../../shared/utils/rateLimitParser.js";
 import { AccountModelRepository } from "../../storage/repositories/accountModelRepo.js";
 import type {
   ResilienceSuccessOptions,
@@ -174,7 +174,8 @@ export function recordResilienceFailure(opts: ResilienceFailureOptions): Resilie
       : isRateLimitOrQuotaError(status, errorText);
   if (accountId && rateLimitMatched) {
     rateLimited = true;
-    const parsedMs = parseRateLimitHeaders(headers);
+    const headerMs = parseRateLimitHeaders(headers);
+    const parsedMs = headerMs && headerMs > 0 ? headerMs : parseRateLimitBody(errorText);
     const appliedMs = parsedMs && parsedMs > 0 ? parsedMs : undefined;
     cooldownMs = cooldownManager.markRateLimited(accountId, appliedMs, providerId);
     try {

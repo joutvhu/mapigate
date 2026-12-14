@@ -2,11 +2,13 @@ import type { ProviderAccount } from "../../shared/types/index.js";
 import { ProviderRegistry } from "../../providers/core/registry.js";
 import { cooldownManager } from "../resilience/index.js";
 import { pickAffinityAccount } from "../caching/promptCacheAffinity.js";
+import { QuotaService } from "../usage/quotaService.js";
 import { evaluateAccountQuotaForProvider } from "./earliestResetComparator.js";
 
 export const URGENT_BURN_PRESSURE_THRESHOLD = 1.5;
 export const LOCAL_WOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const WAKE_UP_COOLDOWN_MS = 120 * 1000; // 2 minutes anti-burst guard
+export const WAKE_UP_QUOTA_REFRESH_DELAY_MS = 45 * 1000; // 45s delayed sync so upstream resetAt starts ticking
 
 export interface AccountQuotaProfile {
   hasQuotaData: boolean;
@@ -57,6 +59,7 @@ function getWakeUpAccountKey(
 export class SmartQuotaSelector {
   private static localWokenAt: Map<string, number> = new Map();
   private static lastProviderWakeUpAt: Map<string, number> = new Map();
+  private static pendingRefreshTimers: Map<string, NodeJS.Timeout> = new Map();
 
   public static clear(providerId?: string, targetTag?: string): void {
     if (providerId) {
@@ -74,7 +77,43 @@ export class SmartQuotaSelector {
     } else {
       this.localWokenAt.clear();
       this.lastProviderWakeUpAt.clear();
+      for (const timer of this.pendingRefreshTimers.values()) {
+        clearTimeout(timer);
+      }
+      this.pendingRefreshTimers.clear();
     }
+  }
+
+  public static getPendingRefreshCount(): number {
+    return this.pendingRefreshTimers.size;
+  }
+
+  public static scheduleWakeUpQuotaRefresh(
+    accountId: string,
+    providerId: string,
+    delayMs: number = WAKE_UP_QUOTA_REFRESH_DELAY_MS
+  ): boolean {
+    if (!accountId || this.pendingRefreshTimers.has(accountId)) {
+      return false;
+    }
+
+    let supportsQuota = false;
+    try {
+      supportsQuota = Boolean(ProviderRegistry.get(providerId)?.supportsQuota?.());
+    } catch {}
+    if (!supportsQuota) {
+      return false;
+    }
+
+    const timer = setTimeout(() => {
+      this.pendingRefreshTimers.delete(accountId);
+      try {
+        QuotaService.getInstance().fetchQuotaForAccount(accountId, true).catch(() => {});
+      } catch {}
+    }, Math.max(0, delayMs));
+    timer.unref?.();
+    this.pendingRefreshTimers.set(accountId, timer);
+    return true;
   }
 
   public static isLocallyWoken(
@@ -106,6 +145,7 @@ export class SmartQuotaSelector {
     if (recordProviderCooldown) {
       this.lastProviderWakeUpAt.set(getWakeUpProviderKey(providerId, targetTag), now);
     }
+    this.scheduleWakeUpQuotaRefresh(accountId, providerId);
   }
 
   public static inspectAccountQuota(

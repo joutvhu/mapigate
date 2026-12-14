@@ -136,9 +136,29 @@ export function resolveSessionId(
   const headerSessionId =
     req?.headers?.["x-session-id"] ||
     req?.headers?.["session-id"] ||
-    req?.headers?.["x-amp-thread-id"];
+    req?.headers?.["x-amp-thread-id"] ||
+    req?.headers?.["x-claude-code-session-id"];
   if (headerSessionId && typeof headerSessionId === "string" && headerSessionId.trim()) {
     return headerSessionId.trim();
+  }
+
+  let metadataUserSession: string | undefined;
+  const rawUserId = body?.metadata?.user_id;
+  if (typeof rawUserId === "string" && rawUserId.trim()) {
+    const trimmed = rawUserId.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (typeof parsed?.session_id === "string" && parsed.session_id.trim()) {
+          metadataUserSession = parsed.session_id.trim();
+        }
+      } catch {}
+    } else {
+      const match = trimmed.match(/(?:^|_)session_([a-zA-Z0-9-]+)$/);
+      if (match?.[1]) {
+        metadataUserSession = match[1];
+      }
+    }
   }
 
   const clientBodyId =
@@ -149,7 +169,9 @@ export function resolveSessionId(
     body?.conversation_id ||
     body?._clientSessionId ||
     body?.sessionId ||
-    body?.session_id;
+    body?.session_id ||
+    body?.prompt_cache_key ||
+    metadataUserSession;
   if (clientBodyId && typeof clientBodyId === "string" && clientBodyId.trim()) {
     return clientBodyId.trim();
   }

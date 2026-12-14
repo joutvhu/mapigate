@@ -244,10 +244,25 @@ export function evaluateAntigravityAccountQuota(
   }
 
   const { weeklyBucket, sessionBucket } = getAntigravityTargetBuckets(quotas, targetModel);
+  const weeklyTs = toEpochMs(weeklyBucket?.resetAt);
+  const weeklyHasReset =
+    Boolean(weeklyBucket) && weeklyBucket?.recurring !== false && weeklyTs !== null && weeklyTs <= now;
+  const weeklyRem = getBucketRemaining(weeklyBucket, weeklyHasReset);
+  const weeklyHasPositivePct =
+    Boolean(weeklyBucket) &&
+    weeklyRem.hasRemaining &&
+    (weeklyHasReset || (weeklyBucket?.remainingPercentage ?? 100) > 0);
+
   const taggedBuckets: Array<{ bucket: NormalizedQuotaItem; cycleHours?: number }> = [];
-  if (weeklyBucket) taggedBuckets.push({ bucket: weeklyBucket, cycleHours: 168 });
-  if (sessionBucket) taggedBuckets.push({ bucket: sessionBucket, cycleHours: 5 });
-  if (taggedBuckets.length === 0) {
+  if (weeklyBucket && weeklyHasPositivePct) {
+    // Weekly-first: prevent 5h session bucket from inflating burnPressure or blocking sleeping Weekly 100% wake-ups
+    taggedBuckets.push({ bucket: weeklyBucket, cycleHours: 168 });
+  } else if (sessionBucket) {
+    // Fallback to 5h bucket only when Weekly is exhausted (0%) or absent
+    taggedBuckets.push({ bucket: sessionBucket, cycleHours: 5 });
+  } else if (weeklyBucket) {
+    taggedBuckets.push({ bucket: weeklyBucket, cycleHours: 168 });
+  } else {
     for (const q of quotas) taggedBuckets.push({ bucket: q });
   }
 

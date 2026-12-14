@@ -8,6 +8,9 @@ import {
   WAKE_UP_COOLDOWN_MS,
 } from "../src/core/router/smartQuotaSelector.js";
 import { findAntigravityModelBucket } from "../src/providers/runtime/antigravity/quotaRouting.js";
+import { getBucketRemaining } from "../src/core/router/quotaEvaluation.js";
+import { QuotaService } from "../src/core/usage/quotaService.js";
+import { extractSessionId } from "../src/server/proxy/executorHelpers.js";
 import { LoadBalancer } from "../src/core/router/loadBalancer.js";
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
 import { AccountModelRepository } from "../src/storage/repositories/accountModelRepo.js";
@@ -960,6 +963,247 @@ test("LoadBalancer - Smart Quota tries all remaining healthy accounts in tag on 
     LoadBalancer.reset();
   }
 });
+
+test("SmartQuota - Antigravity Weekly-first ignores 5h burn inflation and lets sleeping Weekly 100% wake", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Account A: Weekly still has 80% with 5d remaining (burnPressure = 0.8 * 168/120 = 1.12 < 1.5),
+  // while 5h is 80% with 1h left (would be 4.0 if 5h were evaluated -> must NOT spike to Tier 1!).
+  const accWeeklyComfortable = makeAccount(
+    "acc_ag_weekly_comfy",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 200, total: 1000, remainingPercentage: 80, resetAt: now + 1 * 3600 * 1000 },
+      { label: "Gemini (Weekly)", used: 800, total: 4000, remainingPercentage: 80, resetAt: now + 5 * 86400 * 1000 },
+    ],
+    { sortOrder: 0 }
+  );
+
+  // Account B: Weekly is 100% sleeping (resetAt: null), even though 5h already has a resetAt timestamp.
+  const accWeeklySleeping = makeAccount(
+    "acc_ag_weekly_sleep",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 0, total: 1000, remainingPercentage: 100, resetAt: now + 4 * 3600 * 1000 },
+      { label: "Gemini (Weekly)", used: 0, total: 4000, remainingPercentage: 100, resetAt: null },
+    ],
+    { sortOrder: 1 }
+  );
+
+  try {
+    const profComfy = SmartQuotaSelector.inspectAccountQuota(
+      accWeeklyComfortable,
+      "antigravity",
+      "gemini-4-hydrogen",
+      now
+    );
+    assert.ok(
+      profComfy.burnPressure < URGENT_BURN_PRESSURE_THRESHOLD,
+      `5h bucket must not inflate Weekly-first burnPressure into Tier 1 (got ${profComfy.burnPressure})`
+    );
+    assert.equal(profComfy.isFullySleeping, false);
+
+    const profSleep = SmartQuotaSelector.inspectAccountQuota(
+      accWeeklySleeping,
+      "antigravity",
+      "gemini-4-hydrogen",
+      now
+    );
+    assert.equal(
+      profSleep.isFullySleeping,
+      true,
+      "Active 5h resetAt must not block Weekly 100% (resetAt: null) from being marked sleeping"
+    );
+
+    // Tier 2 wakes sleeping Weekly 100% account over Tier 3 comfortable account
+    const picked = SmartQuotaSelector.pickSmartQuotaAccount(
+      "antigravity",
+      [accWeeklyComfortable, accWeeklySleeping],
+      "gemini-4-hydrogen",
+      undefined,
+      now
+    );
+    assert.equal(picked?.id, "acc_ag_weekly_sleep");
+  } finally {
+    SmartQuotaSelector.clear();
+  }
+});
+
+test("SmartQuota - Antigravity still drains 5h when Weekly is 0% (strict or rounded 0%) or absent", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Rounded Weekly 0% (3989/4000 -> remainingPercentage: 0) with urgent 5h leftover (40%, 45m left)
+  const accRoundedZeroWeekly = makeAccount("acc_ag_rounded_zero_weekly", "antigravity", [
+    { label: "Gemini (5h)", used: 600, total: 1000, remainingPercentage: 40, resetAt: now + 45 * 60 * 1000 },
+    { label: "Gemini (Weekly)", used: 3989, total: 4000, remainingPercentage: 0, resetAt: now + 4 * 86400 * 1000 },
+  ]);
+
+  // Session-only account (no Weekly bucket) with urgent 5h (40%, 45m left)
+  const accSessionOnly = makeAccount("acc_ag_session_only", "antigravity", [
+    { label: "Gemini (5h)", used: 600, total: 1000, remainingPercentage: 40, resetAt: now + 45 * 60 * 1000 },
+  ]);
+
+  const profRounded = SmartQuotaSelector.inspectAccountQuota(
+    accRoundedZeroWeekly,
+    "antigravity",
+    "gemini-4-hydrogen",
+    now
+  );
+  assert.equal(profRounded.isExhausted, false);
+  assert.ok(
+    profRounded.burnPressure >= URGENT_BURN_PRESSURE_THRESHOLD,
+    "5h leftover must stay Tier 1 urgent when Weekly is rounded 0%"
+  );
+
+  const profSessionOnly = SmartQuotaSelector.inspectAccountQuota(
+    accSessionOnly,
+    "antigravity",
+    "gemini-4-hydrogen",
+    now
+  );
+  assert.equal(profSessionOnly.isExhausted, false);
+  assert.ok(
+    profSessionOnly.burnPressure >= URGENT_BURN_PRESSURE_THRESHOLD,
+    "Account with only 5h bucket must evaluate 5h burnPressure"
+  );
+});
+
+test("SmartQuota - getBucketRemaining reduces Math.round noise using used/total within ±1% without inflating defaults", () => {
+  // 79.5% (205/1000 used) rounded to 80% vs 79.4% (206/1000 used) rounded to 79%
+  const remA = getBucketRemaining({
+    label: "Gemini (Weekly)",
+    used: 205,
+    total: 1000,
+    remainingPercentage: 80,
+    resetAt: null,
+    resetInText: "",
+    unlimited: false,
+  });
+  const remB = getBucketRemaining({
+    label: "Gemini (Weekly)",
+    used: 206,
+    total: 1000,
+    remainingPercentage: 79,
+    resetAt: null,
+    resetInText: "",
+    unlimited: false,
+  });
+  assert.equal(remA.remainingPct, 79.5);
+  assert.equal(remB.remainingPct, 79.4);
+
+  // Default used=0, total=100 fallback with remainingPercentage=99 must NOT be inflated to 100%
+  const remDefaultFallback = getBucketRemaining({
+    label: "Session (5h)",
+    used: 0,
+    total: 100,
+    remainingPercentage: 99,
+    resetAt: null,
+    resetInText: "",
+    unlimited: false,
+  });
+  assert.equal(remDefaultFallback.remainingPct, 99);
+
+  // Divergent remainingPercentage (>1% diff) keeps remainingPercentage
+  const remDivergent = getBucketRemaining({
+    label: "Session (5h)",
+    used: 10,
+    total: 100,
+    remainingPercentage: 50,
+    resetAt: null,
+    resetInText: "",
+    unlimited: false,
+  });
+  assert.equal(remDivergent.remainingPct, 50);
+});
+
+test("SmartQuota - Wake-up schedules deduplicated background quota refresh and clears cleanly", async () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+  const quotaService = QuotaService.getInstance();
+  const originalFetch = quotaService.fetchQuotaForAccount.bind(quotaService);
+  const fetchedIds: Array<{ id: string; force: boolean }> = [];
+
+  (quotaService as any).fetchQuotaForAccount = async (id: string, force = false) => {
+    fetchedIds.push({ id, force });
+    return {
+      accountId: id,
+      providerId: "antigravity",
+      accountName: id,
+      plan: "Pro",
+      isActive: true,
+      quotas: [],
+      lastFetchedAt: Date.now(),
+    };
+  };
+
+  try {
+    const accSleep = makeAccount("acc_wake_bg_1", "antigravity", [
+      { label: "Gemini (Weekly)", used: 0, total: 4000, remainingPercentage: 100, resetAt: null },
+    ]);
+
+    SmartQuotaSelector.pickSmartQuotaAccount(
+      "antigravity",
+      [accSleep],
+      "gemini-4-hydrogen",
+      undefined,
+      now
+    );
+    assert.equal(SmartQuotaSelector.getPendingRefreshCount(), 1);
+
+    // Duplicate schedule for same accountId (e.g. another model family) must deduplicate
+    assert.equal(
+      SmartQuotaSelector.scheduleWakeUpQuotaRefresh("acc_wake_bg_1", "antigravity", 10),
+      false
+    );
+    assert.equal(SmartQuotaSelector.getPendingRefreshCount(), 1);
+
+    // Clear cancels pending timer before firing
+    SmartQuotaSelector.clear();
+    assert.equal(SmartQuotaSelector.getPendingRefreshCount(), 0);
+
+    // Schedule with short delay to verify QuotaService.fetchQuotaForAccount(id, true) fires
+    assert.equal(
+      SmartQuotaSelector.scheduleWakeUpQuotaRefresh("acc_wake_bg_1", "antigravity", 20),
+      true
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(fetchedIds, [{ id: "acc_wake_bg_1", force: true }]);
+    assert.equal(SmartQuotaSelector.getPendingRefreshCount(), 0);
+  } finally {
+    (quotaService as any).fetchQuotaForAccount = originalFetch;
+    SmartQuotaSelector.clear();
+  }
+});
+
+test("extractSessionId - recognizes prompt_cache_key, Claude Code header, and metadata.user_id session", () => {
+  assert.equal(
+    extractSessionId({ headers: { "x-claude-code-session-id": "cc-sess-123" } }, {}),
+    "cc-sess-123"
+  );
+  assert.equal(
+    extractSessionId({}, { prompt_cache_key: "codex-thread-xyz" }),
+    "codex-thread-xyz"
+  );
+  assert.equal(
+    extractSessionId(
+      {},
+      { metadata: { user_id: "user_abc_account_def_session_1111-2222-3333" } }
+    ),
+    "1111-2222-3333"
+  );
+  assert.equal(
+    extractSessionId(
+      {},
+      { metadata: { user_id: JSON.stringify({ device_id: "d1", session_id: "json-sess-9" }) } }
+    ),
+    "json-sess-9"
+  );
+  // Plain user_id without session segment must NOT be treated as a sessionId
+  assert.equal(extractSessionId({}, { metadata: { user_id: "user_only_hash" } }), undefined);
+});
+
 
 
 

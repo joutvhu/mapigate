@@ -14,6 +14,20 @@ export function getBucketRemaining(
   }
   const pct = bucket.remainingPercentage ?? 100;
   if (pct > 0) {
+    if (
+      typeof bucket.total === "number" &&
+      bucket.total > 0 &&
+      typeof bucket.used === "number" &&
+      !(bucket.used === 0 && pct < 100)
+    ) {
+      const exactPct = Math.max(
+        0,
+        Math.min(100, ((bucket.total - bucket.used) / bucket.total) * 100)
+      );
+      if (Math.abs(exactPct - pct) <= 1) {
+        return { remainingPct: exactPct, hasRemaining: exactPct > 0 };
+      }
+    }
     return { remainingPct: pct, hasRemaining: true };
   }
   if (
@@ -22,8 +36,11 @@ export function getBucketRemaining(
     typeof bucket.used === "number" &&
     bucket.used < bucket.total
   ) {
-    const exactPct = ((bucket.total - bucket.used) / bucket.total) * 100;
-    return { remainingPct: exactPct, hasRemaining: true };
+    const exactPct = Math.max(
+      0,
+      Math.min(100, ((bucket.total - bucket.used) / bucket.total) * 100)
+    );
+    return { remainingPct: exactPct, hasRemaining: exactPct > 0 };
   }
   return { remainingPct: 0, hasRemaining: false };
 }

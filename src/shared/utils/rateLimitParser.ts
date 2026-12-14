@@ -5,7 +5,8 @@
  * All parsed values are clamped to [0, 300_000] ms (max 5 minutes).
  */
 
-const MAX_RATE_LIMIT_DELAY_MS = 300_000; // 5 minutes ceiling
+const MAX_RATE_LIMIT_DELAY_MS = 300_000; // 5 minutes ceiling for headers
+const MAX_BODY_RATE_LIMIT_DELAY_MS = 900_000; // 15 minutes ceiling for body delays (e.g. Google Cloud Code PA)
 
 /**
  * Parse a duration string like "6s", "500ms", "1m30s", "2m", "1h".
@@ -166,6 +167,139 @@ export function parseRateLimitHeaders(
   if (anthropicResetTokens) {
     const parsed = parseResetValue(anthropicResetTokens);
     if (parsed !== null) return parsed;
+  }
+
+  return null;
+}
+
+function clampBodyDelay(ms: number | null): number | null {
+  if (ms === null || !Number.isFinite(ms) || ms <= 0) return null;
+  return Math.min(ms, MAX_BODY_RATE_LIMIT_DELAY_MS);
+}
+
+function parseBodyDelayValue(val: unknown): number | null {
+  if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+    return clampBodyDelay(val * 1000);
+  }
+  if (typeof val !== "string") return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+
+  const durationMs = parseDurationString(trimmed);
+  if (durationMs !== null) {
+    return clampBodyDelay(durationMs);
+  }
+
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    return clampBodyDelay(Number.parseFloat(trimmed) * 1000);
+  }
+
+  return null;
+}
+
+function extractJsonRetryDelay(node: unknown): number | null {
+  if (!node || typeof node !== "object") return null;
+
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = extractJsonRetryDelay(item);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+
+  const obj = node as Record<string, any>;
+  const errObj = obj.error && typeof obj.error === "object" ? obj.error : obj;
+
+  if (Array.isArray(errObj.details)) {
+    for (const detail of errObj.details) {
+      if (detail && typeof detail === "object") {
+        const retryMs = parseBodyDelayValue(detail.retryDelay);
+        if (retryMs !== null) return retryMs;
+      }
+    }
+    for (const detail of errObj.details) {
+      if (detail && typeof detail === "object") {
+        const quotaResetMs = parseBodyDelayValue(detail.metadata?.quotaResetDelay);
+        if (quotaResetMs !== null) return quotaResetMs;
+      }
+    }
+  }
+
+  const directCandidates = [
+    errObj.retryDelay,
+    obj.retryDelay,
+    errObj.quotaResetDelay,
+    obj.quotaResetDelay,
+    errObj.metadata?.quotaResetDelay,
+    obj.metadata?.quotaResetDelay,
+  ];
+  for (const candidate of directCandidates) {
+    const parsed = parseBodyDelayValue(candidate);
+    if (parsed !== null) return parsed;
+  }
+
+  return null;
+}
+
+function tryParseJsonFragment(text: string): unknown | null {
+  try {
+    return JSON.parse(text);
+  } catch {
+    const firstObj = text.indexOf("{");
+    const firstArr = text.indexOf("[");
+    const start =
+      firstObj !== -1 && (firstArr === -1 || firstObj < firstArr) ? firstObj : firstArr;
+    if (start > 0) {
+      try {
+        return JSON.parse(text.slice(start));
+      } catch {}
+    }
+    return null;
+  }
+}
+
+/**
+ * Parse rate-limit delay from error response body (JSON or plain text).
+ * Supports Google RPC RetryInfo (`error.details[].retryDelay`),
+ * ErrorInfo (`details[].metadata.quotaResetDelay`), top-level `retryDelay`/`quotaResetDelay`,
+ * and natural-language hints like `"retry in 45s"` or `"try again in 2m"`.
+ * Clamped to [1, 900_000] ms (15 minutes ceiling).
+ */
+export function parseRateLimitBody(errorText?: string | null): number | null {
+  if (!errorText || typeof errorText !== "string") return null;
+  const trimmed = errorText.trim();
+  if (!trimmed) return null;
+
+  // 1. Structured JSON body (including Google Cloud Code PA / RPC payloads)
+  const parsedJson = tryParseJsonFragment(trimmed);
+  if (parsedJson !== null) {
+    const jsonDelay = extractJsonRetryDelay(parsedJson);
+    if (jsonDelay !== null) return jsonDelay;
+  }
+
+  // 2. Fallback regex for truncated/partial JSON snippets
+  const retryDelayMatch = trimmed.match(/"retryDelay"\s*:\s*"([^"]+)"/i);
+  if (retryDelayMatch?.[1]) {
+    const parsed = parseBodyDelayValue(retryDelayMatch[1]);
+    if (parsed !== null) return parsed;
+  }
+
+  const quotaResetMatch = trimmed.match(/"quotaResetDelay"\s*:\s*"([^"]+)"/i);
+  if (quotaResetMatch?.[1]) {
+    const parsed = parseBodyDelayValue(quotaResetMatch[1]);
+    if (parsed !== null) return parsed;
+  }
+
+  // 3. Natural-language retry hints ("retry in 45s", "try again in 1m 30s", "reset after 2m")
+  const textMatch = trimmed.match(
+    /(?:retry|try\s+again|quota\s+will\s+reset|reset)\s+(?:in|after)\s+((?:\d+(?:\.\d+)?\s*(?:ms|milliseconds?|h(?:ours?)?|min(?:ute)?s?|m|sec(?:ond)?s?|s)\b\s*)+)/i
+  );
+  if (textMatch?.[1]) {
+    const duration = parseDurationString(textMatch[1].trim());
+    if (duration !== null) {
+      return clampBodyDelay(duration);
+    }
   }
 
   return null;

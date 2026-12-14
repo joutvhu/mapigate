@@ -4,6 +4,7 @@ import {
   parseRetryAfter,
   parseDurationString,
   parseRateLimitHeaders,
+  parseRateLimitBody,
 } from "../src/shared/utils/rateLimitParser.js";
 import {
   ProviderCircuitBreaker,
@@ -435,5 +436,116 @@ test("ModelLockoutManager - lazy deletion on expiration and MAX_LOCKOUT_ENTRIES 
   ml.lockModel("new_prov", "new_acc", "new_model");
   assert.ok(ml.size <= MAX_LOCKOUT_ENTRIES, `Size ${ml.size} must not exceed MAX_LOCKOUT_ENTRIES`);
 });
+
+test("RateLimitParser - parses Google RPC retryDelay, quotaResetDelay, and text hints from 429 body", () => {
+  // 1. Google RPC RetryInfo details[].retryDelay
+  const rpcRetryBody = JSON.stringify({
+    error: {
+      code: 429,
+      message: "Resource has been exhausted",
+      status: "RESOURCE_EXHAUSTED",
+      details: [
+        { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "45s" },
+      ],
+    },
+  });
+  assert.equal(parseRateLimitBody(rpcRetryBody), 45_000);
+
+  // 2. Google RPC ErrorInfo details[].metadata.quotaResetDelay (and retryDelay preference)
+  const rpcQuotaResetBody = JSON.stringify({
+    error: {
+      code: 429,
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          reason: "RATE_LIMIT_EXCEEDED",
+          metadata: { quotaResetDelay: "1m30s" },
+        },
+      ],
+    },
+  });
+  assert.equal(parseRateLimitBody(rpcQuotaResetBody), 90_000);
+
+  const bothBody = JSON.stringify({
+    error: {
+      details: [
+        { metadata: { quotaResetDelay: "2m" } },
+        { retryDelay: "500ms" },
+      ],
+    },
+  });
+  assert.equal(parseRateLimitBody(bothBody), 500);
+
+  // 3. Array-wrapped or prefixed Google payload
+  const arrayWrapped = JSON.stringify([
+    { error: { details: [{ retryDelay: "12s" }] } },
+  ]);
+  assert.equal(parseRateLimitBody(arrayWrapped), 12_000);
+  assert.equal(
+    parseRateLimitBody(`Upstream error: {"retryDelay":"18s"}`),
+    18_000
+  );
+
+  // 4. Plain-text hints with punctuation and compound durations
+  assert.equal(parseRateLimitBody("Please retry in 45s."), 45_000);
+  assert.equal(parseRateLimitBody("Rate limit reached, try again in 1m 30s!"), 90_000);
+  assert.equal(parseRateLimitBody("Your quota will reset after 2m."), 120_000);
+
+  // 5. Clamped to 15 minutes (900_000 ms), while header parseRetryAfter stays 300_000 ms
+  assert.equal(
+    parseRateLimitBody(JSON.stringify({ error: { details: [{ metadata: { quotaResetDelay: "2h" } }] } })),
+    900_000
+  );
+  assert.equal(parseRetryAfter("600"), 300_000);
+
+  assert.equal(parseRateLimitBody(""), null);
+  assert.equal(parseRateLimitBody("generic error without delay"), null);
+});
+
+test("Resilience - recordResilienceFailure falls back to 429 body delay when headers lack rate-limit hints", () => {
+  resetAllResilience();
+  const providerId = "antigravity";
+  const accBody = `acc_body_429_${Date.now()}`;
+  const accHeader = `acc_hdr_429_${Date.now()}`;
+
+  try {
+    // No headers -> falls back to body retryDelay (42s)
+    const bodyRes = recordResilienceFailure({
+      providerId,
+      accountId: accBody,
+      model: "gemini-4-hydrogen",
+      status: 429,
+      headers: {},
+      errorText: JSON.stringify({
+        error: {
+          code: 429,
+          status: "RESOURCE_EXHAUSTED",
+          details: [{ retryDelay: "42s" }],
+        },
+      }),
+    });
+    assert.equal(bodyRes.rateLimited, true);
+    assert.equal(bodyRes.cooldownMs, 42_000);
+
+    // Header present -> header takes precedence over body
+    const headerRes = recordResilienceFailure({
+      providerId,
+      accountId: accHeader,
+      model: "gemini-4-hydrogen",
+      status: 429,
+      headers: { "retry-after": "15" },
+      errorText: JSON.stringify({
+        error: {
+          details: [{ retryDelay: "42s" }],
+        },
+      }),
+    });
+    assert.equal(headerRes.rateLimited, true);
+    assert.equal(headerRes.cooldownMs, 15_000);
+  } finally {
+    resetAllResilience();
+  }
+});
+
 
 
