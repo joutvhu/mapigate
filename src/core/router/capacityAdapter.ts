@@ -185,7 +185,8 @@ export function getActiveAdapterStrategy(
 
 export function modelSatisfies(modelStr: string, requiredHard: string[]): boolean {
   const slash = modelStr.indexOf("/");
-  const provider = slash > 0 ? modelStr.slice(0, slash) : "";
+  const rawProvider = slash > 0 ? modelStr.slice(0, slash) : "";
+  const provider = rawProvider.replace(/\[[^\]]+\]$/, "");
   const model = slash > 0 ? modelStr.slice(slash + 1) : modelStr;
   const caps = getCapabilitiesForModel(provider, model);
   return requiredHard.every((c) => caps[c] === true);
@@ -302,7 +303,8 @@ export function withCapacityAdapterStripping<T extends (body: any, modelStr: str
   return ((body: any, modelStr: string, ...rest: any[]) => {
     if (adapterSet.has(modelStr)) {
       const slash = modelStr.indexOf("/");
-      const provider = slash > 0 ? modelStr.slice(0, slash) : "";
+      const rawProvider = slash > 0 ? modelStr.slice(0, slash) : "";
+      const provider = rawProvider.replace(/\[[^\]]+\]$/, "");
       const model = slash > 0 ? modelStr.slice(slash + 1) : modelStr;
       const { contextWindow } = getCapabilitiesForModel(provider, model);
       body = stripHistoryForContext(body, contextWindow);

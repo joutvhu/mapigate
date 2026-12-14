@@ -110,7 +110,8 @@ export function getModelCapabilityTier(m: string, required: Set<string>): number
   const hard = [...required].filter((c) => HARD_CAPS.has(c));
   const soft = [...required].filter((c) => !HARD_CAPS.has(c));
   const slash = typeof m === "string" ? m.indexOf("/") : -1;
-  const provider = slash > 0 ? m.slice(0, slash) : "";
+  const rawProvider = slash > 0 ? m.slice(0, slash) : "";
+  const provider = rawProvider.replace(/\[[^\]]+\]$/, "");
   const model = slash > 0 ? m.slice(slash + 1) : m;
   const caps = getCapabilitiesForModel(provider, model);
   if (!hard.every((c) => caps[c] === true)) return 2;

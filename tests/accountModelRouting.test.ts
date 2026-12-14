@@ -4,6 +4,8 @@ import { getDatabase } from "../src/storage/database.js";
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
 import { AccountModelRepository } from "../src/storage/repositories/accountModelRepo.js";
 import { LoadBalancer } from "../src/core/router/loadBalancer.js";
+import { modelSatisfies } from "../src/core/router/capacityAdapter.js";
+import { getModelCapabilityTier } from "../src/providers/composite/combo/state.js";
 import { resolveTargetModelAndProvider } from "../src/server/proxy/executorHelpers.js";
 import { recordResilienceSuccess } from "../src/core/resilience/index.js";
 
@@ -141,5 +143,10 @@ describe("Account Models & Tagging Capabilities", () => {
     const db = getDatabase();
     db.run("DELETE FROM provider_accounts WHERE provider_id = ?", providerId);
     db.run("DELETE FROM providers WHERE id = ?", providerId);
+  });
+
+  it("strips [tag] when checking model capabilities in capacityAdapter and combo state", () => {
+    assert.equal(modelSatisfies("antigravity[plus]/gemini-3.8-flash", ["vision"]), true);
+    assert.equal(getModelCapabilityTier("antigravity[plus]/gemini-3.8-flash", new Set(["vision"])), 0);
   });
 });

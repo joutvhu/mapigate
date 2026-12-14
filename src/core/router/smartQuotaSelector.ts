@@ -18,6 +18,12 @@ function normalizeProviderId(providerId: string): string {
   return resolved === "agy" ? "antigravity" : resolved;
 }
 
+function getWakeUpProviderKey(providerId: string, targetTag?: string): string {
+  const base = normalizeProviderId(providerId);
+  const cleanTag = targetTag?.trim().toLowerCase();
+  return cleanTag ? `${base}[${cleanTag}]` : base;
+}
+
 export const URGENT_BURN_PRESSURE_THRESHOLD = 1.5;
 export const LOCAL_WOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const WAKE_UP_COOLDOWN_MS = 120 * 1000; // 2 minutes anti-burst guard
@@ -157,16 +163,19 @@ function evaluateBuckets(
   let minResetRemainingMs = Infinity;
   let anyBucketExhausted = false;
   let macroCapPct = 100;
+  let macroExhausted = false;
 
-  if (capSessionByMacro) {
-    for (const { bucket } of buckets) {
-      if (/weekly|7d|7_day|month/i.test(bucket.label)) {
-        const ts = toEpochMs(bucket.resetAt);
-        const hasReset = ts !== null && ts <= now;
-        const { remainingPct } = getBucketRemaining(bucket, hasReset);
-        if (remainingPct < macroCapPct) {
-          macroCapPct = remainingPct;
-        }
+  for (const { bucket } of buckets) {
+    if (/weekly|7d|7_day|month/i.test(bucket.label)) {
+      const isRecurring = bucket.recurring !== false;
+      const ts = toEpochMs(bucket.resetAt);
+      const hasReset = isRecurring && ts !== null && ts <= now;
+      const { remainingPct, hasRemaining } = getBucketRemaining(bucket, hasReset);
+      if (!hasRemaining || (!isRecurring && ts !== null && ts <= now)) {
+        macroExhausted = true;
+      }
+      if (capSessionByMacro && remainingPct < macroCapPct) {
+        macroCapPct = remainingPct;
       }
     }
   }
@@ -174,7 +183,9 @@ function evaluateBuckets(
   for (const { bucket, cycleHours: explicitCycleHours } of buckets) {
     const isRecurring = bucket.recurring !== false;
     const ts = toEpochMs(bucket.resetAt);
-    const hasReset = isRecurring && ts !== null && ts <= now;
+    const cycleHint = explicitCycleHours ?? inferCycleHours(providerId, bucket.label, Infinity);
+    const allowElapsedRefill = !(macroExhausted && cycleHint < 168);
+    const hasReset = isRecurring && ts !== null && ts <= now && allowElapsedRefill;
     const isExpiredOneTime = !isRecurring && ts !== null && ts <= now;
     const { remainingPct, hasRemaining } = getBucketRemaining(bucket, hasReset);
 
@@ -244,9 +255,19 @@ export class SmartQuotaSelector {
   private static localWokenAt: Map<string, number> = new Map();
   private static lastProviderWakeUpAt: Map<string, number> = new Map();
 
-  public static clear(providerId?: string): void {
+  public static clear(providerId?: string, targetTag?: string): void {
     if (providerId) {
-      this.lastProviderWakeUpAt.delete(normalizeProviderId(providerId));
+      if (targetTag) {
+        this.lastProviderWakeUpAt.delete(getWakeUpProviderKey(providerId, targetTag));
+      } else {
+        const base = normalizeProviderId(providerId);
+        this.lastProviderWakeUpAt.delete(base);
+        for (const key of this.lastProviderWakeUpAt.keys()) {
+          if (key.startsWith(`${base}[`)) {
+            this.lastProviderWakeUpAt.delete(key);
+          }
+        }
+      }
     } else {
       this.localWokenAt.clear();
       this.lastProviderWakeUpAt.clear();
@@ -274,12 +295,13 @@ export class SmartQuotaSelector {
     providerId: string,
     now: number = Date.now(),
     recordProviderCooldown: boolean = true,
-    targetModel?: string
+    targetModel?: string,
+    targetTag?: string
   ): void {
     const key = getWakeUpAccountKey(accountId, providerId, targetModel);
     this.localWokenAt.set(key, now);
     if (recordProviderCooldown) {
-      this.lastProviderWakeUpAt.set(normalizeProviderId(providerId), now);
+      this.lastProviderWakeUpAt.set(getWakeUpProviderKey(providerId, targetTag), now);
     }
   }
 
@@ -325,10 +347,11 @@ export class SmartQuotaSelector {
         evalRes.sleepingBucketsCount > 0 &&
         !locallyWoken;
 
-      const burnPressure =
-        locallyWoken && evalRes.activeBucketsCount === 0 && evalRes.sleepingBucketsCount > 0
-          ? 0.98
-          : evalRes.burnPressure;
+      const burnPressure = agMetrics.isExhausted
+        ? 0
+        : locallyWoken && evalRes.activeBucketsCount === 0 && evalRes.sleepingBucketsCount > 0
+        ? 0.98
+        : evalRes.burnPressure;
 
       const minResetRemainingMs = Number.isFinite(agMetrics.effectiveResetRemainingMs)
         ? agMetrics.effectiveResetRemainingMs
@@ -388,14 +411,15 @@ export class SmartQuotaSelector {
     pool: (ProviderAccount & { rawApiKey: string })[],
     targetModel?: string,
     prefixHash?: string,
-    now: number = Date.now()
+    now: number = Date.now(),
+    targetTag?: string
   ): (ProviderAccount & { rawApiKey: string }) | undefined {
     if (pool.length === 0) return undefined;
     if (pool.length === 1) {
       const single = pool[0];
       const profile = this.inspectAccountQuota(single, providerId, targetModel, now);
       if (profile.isFullySleeping) {
-        this.markLocallyWoken(single.id, providerId, now, true, targetModel);
+        this.markLocallyWoken(single.id, providerId, now, true, targetModel, targetTag);
       }
       return single;
     }
@@ -439,14 +463,15 @@ export class SmartQuotaSelector {
     const tier2 = healthy.filter((c) => c.profile.isFullySleeping);
     const tier3 = healthy.filter((c) => !c.profile.isFullySleeping);
 
-    const lastWake = this.lastProviderWakeUpAt.get(normalizeProviderId(providerId)) ?? 0;
+    const lastWake =
+      this.lastProviderWakeUpAt.get(getWakeUpProviderKey(providerId, targetTag)) ?? 0;
     const wakeCooldownReady = now - lastWake >= WAKE_UP_COOLDOWN_MS;
 
     // Tier 2: Wake a sleeping rolling-clock account when cooldown allows (or no active Tier 3 account exists)
     if (tier2.length > 0 && (wakeCooldownReady || tier3.length === 0)) {
       tier2.sort((a, b) => compareDeterministicTie(a.account, b.account));
       const chosen = tier2[0].account;
-      this.markLocallyWoken(chosen.id, providerId, now, true, targetModel);
+      this.markLocallyWoken(chosen.id, providerId, now, true, targetModel, targetTag);
       return chosen;
     }
 
@@ -478,7 +503,7 @@ export class SmartQuotaSelector {
     // Fallback (should not reach here)
     tier2.sort((a, b) => compareDeterministicTie(a.account, b.account));
     const chosen = tier2[0].account;
-    this.markLocallyWoken(chosen.id, providerId, now, true, targetModel);
+    this.markLocallyWoken(chosen.id, providerId, now, true, targetModel, targetTag);
     return chosen;
   }
 }

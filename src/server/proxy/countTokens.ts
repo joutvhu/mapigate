@@ -184,7 +184,10 @@ export async function handleCountTokens(req: Request, res: Response): Promise<vo
 
     // If resolved provider is native Claude, try calling upstream Anthropic count_tokens
     if (providerId === "claude") {
-      const account = LoadBalancer.pickAccount("claude", { targetModel: resolved.targetModel });
+      const account = LoadBalancer.pickAccount("claude", {
+        targetModel: resolved.targetModel,
+        targetTag: resolved.targetTag,
+      });
       if (account && account.rawApiKey) {
         try {
           const upstreamUrl = "https://api.anthropic.com/v1/messages/count_tokens";

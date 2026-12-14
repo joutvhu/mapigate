@@ -610,6 +610,7 @@ export async function executeAntigravity(
           return {
             ok: false,
             status: upstreamRes.status,
+            headers: Object.fromEntries(upstreamRes.headers.entries()),
             error: retryErrText || `Google Antigravity request failed with status ${upstreamRes.status}`,
           };
         }
@@ -624,6 +625,7 @@ export async function executeAntigravity(
       return {
         ok: false,
         status: upstreamRes.status,
+        headers: Object.fromEntries(upstreamRes.headers.entries()),
         error: errText || `Google Antigravity request failed with status ${upstreamRes.status}`,
       };
     }

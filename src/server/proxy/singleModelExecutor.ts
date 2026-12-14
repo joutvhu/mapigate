@@ -22,6 +22,7 @@ import { extractConversationPrefixHash } from "../../core/caching/promptCacheAff
 import { applyCacheControlPolicy } from "../../core/caching/cacheControlPolicy.js";
 import { normalizeToolsToOpenAi } from "../../core/adapters/helpers/toolSchemaNormalize.js";
 import { ensureFreshCredentials } from "../../core/usage/tokenHelper.js";
+import { QuotaService } from "../../core/usage/quotaService.js";
 
 import fs from "node:fs";
 import path from "node:path";
@@ -204,11 +205,24 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
     if ((!account && targetTag) || ((!account || (!account.rawApiKey && !hasCustomHeaders)) && requiresAccount && !isNoAuthOrProfile)) {
       cb.releaseProbe();
       if (triedAccountIds.size > 0 && lastFailureResult) return lastFailureResult;
-      const accLabel = account
-        ? `Account '${account.name || account.id}' for provider '${providerConfig.name}' has no active API key/token`
-        : targetTag
-        ? `No active account matching tag '[${targetTag}]' found for provider '${providerConfig.name}'`
-        : `No active API key account found for provider '${providerConfig.name}'`;
+      let accLabel: string;
+      if (account) {
+        accLabel = `Account '${account.name || account.id}' for provider '${providerConfig.name}' has no active API key/token`;
+      } else {
+        const cleanTag = targetTag?.trim().toLowerCase();
+        const matchingConfigured = ProviderRepository.getAccountsByProvider(targetProviderId).filter((a) =>
+          cleanTag ? (a.tag || a.providerSpecificData?.tag)?.trim().toLowerCase() === cleanTag : true
+        );
+        if (matchingConfigured.length > 0) {
+          accLabel = targetTag
+            ? `All active accounts matching tag '[${targetTag}]' for provider '${providerConfig.name}' have exhausted quota or are in cooldown`
+            : `All active accounts for provider '${providerConfig.name}' have exhausted quota or are in cooldown`;
+        } else {
+          accLabel = targetTag
+            ? `No active account matching tag '[${targetTag}]' found for provider '${providerConfig.name}'`
+            : `No active API key account found for provider '${providerConfig.name}'`;
+        }
+      }
       logger.errorLine(reqTag, LogSymbol.ERROR, accLabel);
       return {
         ok: false,
@@ -332,9 +346,13 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
         ? { infrastructure: false, rateLimited: false, terminal: false, modelLocked: false, cooldownMs: undefined }
         : recordResilienceFailure({
             providerId: targetProviderId, accountId: account?.id, model: targetModel,
-            status: customResult.status, errorText: cleanErrText,
+            status: customResult.status, errorText: cleanErrText, headers: customResult.headers,
             isRateLimitOrQuota: provider.isRateLimitOrQuotaError?.(customResult.status, cleanErrText),
           });
+
+      if (resFailure.rateLimited && account?.id && provider.supportsQuota?.()) {
+        QuotaService.getInstance().fetchQuotaForAccount(account.id, true).catch(() => {});
+      }
 
       const shouldFailover =
         !res?.headersSent &&
@@ -617,6 +635,10 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
         status: upstreamRes.status, errorText: cleanErrText, headers: upstreamRes.headers,
         isRateLimitOrQuota: provider.isRateLimitOrQuotaError?.(upstreamRes.status, cleanErrText),
       });
+
+      if (resFailure.rateLimited && account?.id && provider.supportsQuota?.()) {
+        QuotaService.getInstance().fetchQuotaForAccount(account.id, true).catch(() => {});
+      }
 
       const shouldFailover =
         resFailure.rateLimited ||

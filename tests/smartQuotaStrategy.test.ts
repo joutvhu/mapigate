@@ -7,8 +7,10 @@ import {
   URGENT_BURN_PRESSURE_THRESHOLD,
   WAKE_UP_COOLDOWN_MS,
 } from "../src/core/router/smartQuotaSelector.js";
+import { findAntigravityModelBucket } from "../src/core/router/earliestResetComparator.js";
 import { LoadBalancer } from "../src/core/router/loadBalancer.js";
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
+import { AccountModelRepository } from "../src/storage/repositories/accountModelRepo.js";
 import type { ProviderAccount } from "../src/shared/types/index.js";
 
 function makeAccount(
@@ -615,5 +617,248 @@ test("SmartQuota - Shares wake-up cooldown across provider aliases (antigravity 
   const pick3 = SmartQuotaSelector.pickSmartQuotaAccount("agy", [acc1, acc2], "gemini-2.5-pro", undefined, t0 + 10000);
   assert.equal(pick3?.id, "acc_alias_1", "Legacy alias 'agy' must respect wake-up cooldown set by 'antigravity'");
 });
+
+test("SmartQuota - Stale elapsed 5h reset does NOT refill when Antigravity Weekly is 0%", () => {
+  SmartQuotaSelector.clear();
+  const now = 1740000000000;
+
+  // Account with stale 5h resetAt in the past, 0% cached 5h, and 0% Weekly resetting in 6 days
+  const accStaleExhausted = makeAccount(
+    "acc_ag_stale_exh",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 1000, total: 1000, remainingPercentage: 0, resetAt: now - 120_000 },
+      { label: "Gemini (Weekly)", used: 4000, total: 4000, remainingPercentage: 0, resetAt: now + 6 * 86400 * 1000 },
+    ],
+    { sortOrder: 0 }
+  );
+
+  // Healthy account with 50% Weekly
+  const accHealthy = makeAccount(
+    "acc_ag_healthy",
+    "antigravity",
+    [
+      { label: "Gemini (5h)", used: 0, total: 1000, remainingPercentage: 100, resetAt: now + 4 * 3600 * 1000 },
+      { label: "Gemini (Weekly)", used: 2000, total: 4000, remainingPercentage: 50, resetAt: now + 4 * 86400 * 1000 },
+    ],
+    { sortOrder: 1 }
+  );
+
+  const profStale = SmartQuotaSelector.inspectAccountQuota(
+    accStaleExhausted,
+    "antigravity",
+    "gemini-4-hydrogen-xhigh",
+    now
+  );
+  assert.equal(profStale.isExhausted, true, "Elapsed 5h reset with 0% Weekly must remain exhausted");
+  assert.equal(profStale.burnPressure, 0, "Exhausted account must not carry non-zero burnPressure");
+
+  const picked = SmartQuotaSelector.pickSmartQuotaAccount(
+    "antigravity",
+    [accStaleExhausted, accHealthy],
+    "gemini-4-hydrogen-xhigh",
+    undefined,
+    now
+  );
+  assert.equal(picked?.id, "acc_ag_healthy");
+});
+
+test("SmartQuota - findAntigravityModelBucket matches preserved quota key even when displayName differs", () => {
+  const bucket = findAntigravityModelBucket(
+    [
+      {
+        key: "model:gemini-4-hydrogen-xhigh",
+        label: "Gemini 4 Hydrogen (Extra)",
+        used: 1000,
+        total: 1000,
+        remainingPercentage: 0,
+        resetAt: Date.now() + 3600_000,
+        resetInText: "1h",
+        unlimited: false,
+      },
+    ],
+    "antigravity/gemini-4-hydrogen-xhigh"
+  );
+  assert.ok(bucket, "Must match model bucket by preserved key");
+  assert.equal(bucket?.remainingPercentage, 0);
+});
+
+test("LoadBalancer - Smart Quota skips exhausted accounts before capability filtering and isolates tags", () => {
+  LoadBalancer.reset();
+  const t0 = Date.now();
+  const providerId = "antigravity";
+  const prevProvider = ProviderRepository.getProviderById(providerId);
+
+  ProviderRepository.saveProvider({
+    id: providerId,
+    name: "Google Antigravity",
+    baseUrl: "https://daily-cloudcode-pa.googleapis.com",
+    format: "openai",
+    isActive: true,
+    priority: 1,
+    models: ["gemini-4-hydrogen-xhigh"],
+    strategy: "smart-quota",
+    createdAt: t0,
+    updatedAt: t0,
+  });
+
+  const accPlusExh = `acc_plus_exh_${t0}`;
+  const accPlusHealthy = `acc_plus_ok_${t0}`;
+  const accFreeExh = `acc_free_exh_${t0}`;
+  const accProSleep = `acc_pro_sleep_${t0}`;
+  const accFreeSleep = `acc_free_sleep_${t0}`;
+
+  try {
+    ProviderRepository.addAccount({
+      id: accPlusExh,
+      providerId,
+      name: "Plus Exhausted",
+      rawApiKey: "tok-plus-exh",
+      providerSpecificData: { tag: "plus" },
+    });
+    ProviderRepository.addAccount({
+      id: accPlusHealthy,
+      providerId,
+      name: "Plus Healthy",
+      rawApiKey: "tok-plus-ok",
+      providerSpecificData: { tag: "plus" },
+    });
+    ProviderRepository.addAccount({
+      id: accFreeExh,
+      providerId,
+      name: "Free Exhausted",
+      rawApiKey: "tok-free-exh",
+      providerSpecificData: { tag: "free" },
+    });
+    ProviderRepository.addAccount({
+      id: accProSleep,
+      providerId,
+      name: "Pro Sleeping",
+      rawApiKey: "tok-pro-sleep",
+      providerSpecificData: { tag: "pro" },
+    });
+
+    // Plus Exhausted has auto-learned the -tiered- model name, while Plus Healthy only has scanned base name
+    AccountModelRepository.setAccountModels(accPlusExh, ["gemini-4-hydrogen-tiered-xhigh"]);
+    AccountModelRepository.setAccountModels(accPlusHealthy, ["gemini-4-hydrogen-xhigh"]);
+
+    ProviderRepository.updateCachedQuota(
+      accPlusExh,
+      JSON.stringify({
+        accountId: accPlusExh,
+        providerId,
+        quotas: [
+          { label: "Gemini (5h)", used: 1000, total: 1000, remainingPercentage: 0, resetAt: t0 - 60_000 },
+          { label: "Gemini (Weekly)", used: 4000, total: 4000, remainingPercentage: 0, resetAt: t0 + 6 * 86400_000 },
+        ],
+      }),
+      t0
+    );
+    ProviderRepository.updateCachedQuota(
+      accPlusHealthy,
+      JSON.stringify({
+        accountId: accPlusHealthy,
+        providerId,
+        quotas: [
+          { label: "Gemini (5h)", used: 0, total: 1000, remainingPercentage: 100, resetAt: t0 + 5 * 3600_000 },
+          { label: "Gemini (Weekly)", used: 1000, total: 4000, remainingPercentage: 75, resetAt: t0 + 3 * 86400_000 },
+        ],
+      }),
+      t0
+    );
+    ProviderRepository.updateCachedQuota(
+      accFreeExh,
+      JSON.stringify({
+        accountId: accFreeExh,
+        providerId,
+        quotas: [
+          { label: "Gemini (Weekly)", used: 4000, total: 4000, remainingPercentage: 0, resetAt: t0 + 6 * 86400_000 },
+        ],
+      }),
+      t0
+    );
+    ProviderRepository.updateCachedQuota(
+      accProSleep,
+      JSON.stringify({
+        accountId: accProSleep,
+        providerId,
+        quotas: [
+          { label: "Gemini (5h)", remainingPercentage: 100, resetAt: null },
+          { label: "Gemini (Weekly)", remainingPercentage: 100, resetAt: null },
+        ],
+      }),
+      t0
+    );
+
+    // 1. Plus tag must pick Plus Healthy despite Plus Exhausted having the exact auto-learned model string
+    const pickedPlus = LoadBalancer.pickAccount(providerId, {
+      targetTag: "plus",
+      targetModel: "gemini-4-hydrogen-tiered-xhigh",
+      sessionId: "shared_combo_session",
+      now: t0,
+    });
+    assert.equal(pickedPlus?.id, accPlusHealthy);
+
+    // 2. Switching to Pro tag on same sessionId must pick Pro Sleeping and NOT overwrite Plus session stickiness
+    const pickedPro = LoadBalancer.pickAccount(providerId, {
+      targetTag: "pro",
+      targetModel: "claude-sonnet-5-5-medium",
+      sessionId: "shared_combo_session",
+      now: t0 + 1000,
+    });
+    assert.equal(pickedPro?.id, accProSleep);
+
+    // Verify Plus stickiness still resolves to Plus Healthy
+    assert.equal(
+      LoadBalancer.getStickyAccountId(`${providerId}[plus]`, "shared_combo_session", t0 + 2000),
+      accPlusHealthy
+    );
+
+    // 3. Free tag has only exhausted accounts -> must return undefined instead of firing 429s or leaking into plus/pro
+    const pickedFree = LoadBalancer.pickAccount(providerId, {
+      targetTag: "free",
+      targetModel: "gemini-4-hydrogen-xhigh",
+      now: t0 + 2000,
+    });
+    assert.equal(pickedFree, undefined, "All-exhausted tag pool must return undefined rather than picking 0% or other tags");
+
+    // 4. Wake-up cooldown is scoped per tag: waking Pro does not block waking Free
+    ProviderRepository.addAccount({
+      id: accFreeSleep,
+      providerId,
+      name: "Free Sleeping",
+      rawApiKey: "tok-free-sleep",
+      providerSpecificData: { tag: "free" },
+    });
+    ProviderRepository.updateCachedQuota(
+      accFreeSleep,
+      JSON.stringify({
+        accountId: accFreeSleep,
+        providerId,
+        quotas: [{ label: "Gemini (Weekly)", remainingPercentage: 100, resetAt: null }],
+      }),
+      t0
+    );
+    const pickedFreeSleep = LoadBalancer.pickAccount(providerId, {
+      targetTag: "free",
+      targetModel: "gemini-4-hydrogen-xhigh",
+      now: t0 + 3000,
+    });
+    assert.equal(pickedFreeSleep?.id, accFreeSleep);
+  } finally {
+    ProviderRepository.deleteAccount(accPlusExh);
+    ProviderRepository.deleteAccount(accPlusHealthy);
+    ProviderRepository.deleteAccount(accFreeExh);
+    ProviderRepository.deleteAccount(accProSleep);
+    ProviderRepository.deleteAccount(accFreeSleep);
+    if (prevProvider) {
+      ProviderRepository.saveProvider(prevProvider);
+    } else {
+      ProviderRepository.deleteProvider(providerId);
+    }
+    LoadBalancer.reset();
+  }
+});
+
 
 

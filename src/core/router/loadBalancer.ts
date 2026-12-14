@@ -139,6 +139,21 @@ export class LoadBalancer {
     const providerConfig = ProviderRepository.getProviderById(providerId);
     const strategy = providerConfig?.strategy || "round-robin";
     const stickyLimit = providerConfig?.stickyLimit || 1;
+    const scopedProviderKey = targetTag
+      ? `${providerId}[${targetTag.trim().toLowerCase()}]`
+      : providerId;
+    const isQuotaAwareStrategy =
+      strategy === "smart-quota" || strategy === "earliest-reset" || strategy === "sequential";
+
+    const isAccountQuotaExhausted = (acc: ProviderAccount): boolean => {
+      if (strategy === "smart-quota") {
+        return SmartQuotaSelector.inspectAccountQuota(acc, providerId, targetModel, now).isExhausted;
+      }
+      if (strategy === "earliest-reset" || strategy === "sequential") {
+        return SequentialSelector.isAccountExhausted(acc, providerId, targetModel, now);
+      }
+      return false;
+    };
 
     // Filter out accounts currently under cooldown or with target model locked
     const available = eligibleAccounts.filter((acc) => {
@@ -162,6 +177,16 @@ export class LoadBalancer {
         : nonTerminalEligible.length > 0
         ? nonTerminalEligible
         : eligibleAccounts;
+
+    // Exclude quota-exhausted accounts before capability filtering so exhausted accounts
+    // with auto-learned/stale model entries never eclipse healthy accounts in the same tag.
+    if (isQuotaAwareStrategy) {
+      const nonExhausted = pool.filter((acc) => !isAccountQuotaExhausted(acc));
+      if (nonExhausted.length === 0) {
+        return undefined;
+      }
+      pool = nonExhausted;
+    }
 
     // Account-level model capability prioritization:
     // If targetModel is present, partition pool into:
@@ -190,7 +215,7 @@ export class LoadBalancer {
       : undefined;
 
     if (isQuotaDynamicStrategy && cacheAffinityKey) {
-      const entry = this.getStickyEntry(providerId, cacheAffinityKey, CACHE_WINDOW_STICKINESS_TTL_MS, now);
+      const entry = this.getStickyEntry(scopedProviderKey, cacheAffinityKey, CACHE_WINDOW_STICKINESS_TTL_MS, now);
       if (entry) {
         const found = pool.find((a) => a.id === entry.accountId);
         if (found) {
@@ -215,22 +240,22 @@ export class LoadBalancer {
             }
           }
           if (!exhausted && !rolledOver) {
-            this.setStickyAccount(providerId, cacheAffinityKey, found.id, nextSnapshot, now);
+            this.setStickyAccount(scopedProviderKey, cacheAffinityKey, found.id, nextSnapshot, now);
             if (smartProfile?.isFullySleeping) {
-              SmartQuotaSelector.markLocallyWoken(found.id, providerId, now, false, targetModel);
+              SmartQuotaSelector.markLocallyWoken(found.id, providerId, now, false, targetModel, targetTag);
             }
             ProviderRepository.recordAccountUsed(found.id);
             return found;
           }
         }
-        this.clearSessionStickiness(cacheAffinityKey, providerId);
+        this.clearSessionStickiness(cacheAffinityKey, scopedProviderKey);
       }
     } else if (sessionId && !isQuotaDynamicStrategy) {
-      const stickyAccId = this.getStickyAccountId(providerId, sessionId, now);
+      const stickyAccId = this.getStickyAccountId(scopedProviderKey, sessionId, now);
       if (stickyAccId) {
         const found = pool.find((a) => a.id === stickyAccId);
         if (found) {
-          this.setStickyAccount(providerId, sessionId, found.id, undefined, now);
+          this.setStickyAccount(scopedProviderKey, sessionId, found.id, undefined, now);
           ProviderRepository.recordAccountUsed(found.id);
           return found;
         }
@@ -248,7 +273,8 @@ export class LoadBalancer {
         providerId,
         pool,
         eligibleAccounts,
-        targetModel
+        targetModel,
+        scopedProviderKey
       );
     } else if (strategy === "earliest-reset") {
       // Prioritize account whose weekly reset (or quota/cooldown) expires soonest
@@ -263,7 +289,8 @@ export class LoadBalancer {
         pool,
         targetModel,
         prefixHash,
-        now
+        now,
+        targetTag
       );
     } else if (prefixHash && pool.length > 1) {
       // Prompt Cache Affinity: only invoke when strategy is round-robin (or default)
@@ -272,7 +299,7 @@ export class LoadBalancer {
 
     if (!chosen) {
       // Round-robin with sticky limit support
-      const sticky = this.stickyCounts.get(providerId);
+      const sticky = this.stickyCounts.get(scopedProviderKey);
       const currentStickyAcc = sticky ? pool.find((a) => a.id === sticky.accountId) : undefined;
 
       if (currentStickyAcc && sticky && sticky.count < stickyLimit) {
@@ -283,7 +310,7 @@ export class LoadBalancer {
         const sorted = [...pool].sort((a, b) => (a.lastUsedAt || 0) - (b.lastUsedAt || 0));
         chosen = sorted[0];
         if (chosen) {
-          this.stickyCounts.set(providerId, { accountId: chosen.id, count: 1 });
+          this.stickyCounts.set(scopedProviderKey, { accountId: chosen.id, count: 1 });
         }
       }
     }
@@ -294,9 +321,9 @@ export class LoadBalancer {
           strategy === "earliest-reset"
             ? getEffectiveResetAtMs(chosen, providerId, targetModel, now)
             : undefined;
-        this.setStickyAccount(providerId, cacheAffinityKey, chosen.id, snapshot, now);
+        this.setStickyAccount(scopedProviderKey, cacheAffinityKey, chosen.id, snapshot, now);
       } else if (sessionId && !isQuotaDynamicStrategy) {
-        this.setStickyAccount(providerId, sessionId, chosen.id, undefined, now);
+        this.setStickyAccount(scopedProviderKey, sessionId, chosen.id, undefined, now);
       }
       ProviderRepository.recordAccountUsed(chosen.id);
     }
@@ -376,8 +403,18 @@ export class LoadBalancer {
   }
 
   public static clearSessionStickiness(sessionId?: string, providerId?: string): void {
+    const matchesScopedProvider = (key: string, pId: string) =>
+      key.startsWith(`${pId}:`) || (!pId.includes("[") && key.startsWith(`${pId}[`));
+
     if (sessionId && providerId) {
       this.sessionAccountMap.delete(this.getSessionKey(providerId, sessionId));
+      if (!providerId.includes("[")) {
+        for (const key of this.sessionAccountMap.keys()) {
+          if (key.startsWith(`${providerId}[`) && key.endsWith(`]:${sessionId}`)) {
+            this.sessionAccountMap.delete(key);
+          }
+        }
+      }
     } else if (sessionId) {
       for (const key of this.sessionAccountMap.keys()) {
         if (key.endsWith(`:${sessionId}`)) {
@@ -386,7 +423,7 @@ export class LoadBalancer {
       }
     } else if (providerId) {
       for (const key of this.sessionAccountMap.keys()) {
-        if (key.startsWith(`${providerId}:`)) {
+        if (matchesScopedProvider(key, providerId)) {
           this.sessionAccountMap.delete(key);
         }
       }

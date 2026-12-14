@@ -52,15 +52,16 @@ export class SequentialSelector {
     providerId: string,
     pool: (ProviderAccount & { rawApiKey: string })[],
     allOrderedAccounts: ProviderAccount[],
-    targetModel?: string
+    targetModel?: string,
+    stateKey: string = providerId
   ): (ProviderAccount & { rawApiKey: string }) | undefined {
     if (pool.length === 0) return undefined;
     if (pool.length === 1) {
-      this.setActiveAccountId(providerId, pool[0].id);
+      this.setActiveAccountId(stateKey, pool[0].id);
       return pool[0];
     }
 
-    const currentId = this.getActiveAccountId(providerId);
+    const currentId = this.getActiveAccountId(stateKey);
 
     // 1. If an account is currently active, check if it's still healthy in pool and not exhausted
     if (currentId) {
@@ -83,7 +84,7 @@ export class SequentialSelector {
       const availableCandidate = pool.find((a) => a.id === candidateMeta.id);
 
       if (availableCandidate && !this.isAccountExhausted(availableCandidate, providerId, targetModel)) {
-        this.setActiveAccountId(providerId, availableCandidate.id);
+        this.setActiveAccountId(stateKey, availableCandidate.id);
         return availableCandidate;
       }
     }
@@ -91,7 +92,7 @@ export class SequentialSelector {
     // 3. Fallback: if all non-cooldown candidates appear exhausted, pick the first in pool
     const fallback = pool[0];
     if (fallback) {
-      this.setActiveAccountId(providerId, fallback.id);
+      this.setActiveAccountId(stateKey, fallback.id);
     }
     return fallback;
   }

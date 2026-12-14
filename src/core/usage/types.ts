@@ -1,6 +1,7 @@
 import type { ProviderAccount } from "../../shared/types/index.js";
 
 export interface NormalizedQuotaItem {
+  key?: string;
   label: string;
   used: number;
   total: number;

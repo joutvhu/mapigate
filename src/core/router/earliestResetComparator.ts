@@ -104,12 +104,17 @@ export function findAntigravityModelBucket(
   targetModel?: string
 ): NormalizedQuotaItem | undefined {
   const normalized = (targetModel || "")
-    .replace(/^(?:antigravity|ag)\//i, "")
+    .replace(/^(?:antigravity|agy|ag)\//i, "")
     .replace(/\([^()]+\)\s*$/, "")
     .trim()
     .toLowerCase();
   if (!normalized) return undefined;
-  return quotas.find((q) => q.label.trim().toLowerCase() === `model:${normalized}`);
+  const targetKey = `model:${normalized}`;
+  return quotas.find(
+    (q) =>
+      q.key?.trim().toLowerCase() === targetKey ||
+      q.label.trim().toLowerCase() === targetKey
+  );
 }
 
 /**
@@ -179,6 +184,10 @@ export function getAntigravityMetrics(
     }
   }
 
+  const hasWeeklyBucket = Boolean(weeklyBucket);
+  const hasSessionBucket = Boolean(sessionBucket);
+  const weeklyRem = getBucketRemaining(weeklyBucket, weeklyHasReset);
+
   const sessionTs = toEpochMs(sessionBucket?.resetAt);
   let sessionResetRemainingMs = Infinity;
   let sessionHasReset = false;
@@ -187,8 +196,10 @@ export function getAntigravityMetrics(
     if (sessionTs > now) {
       sessionResetRemainingMs = sessionTs - now;
     } else {
-      // 5h session reset time has elapsed! Rolled over into a new 5h cycle.
-      sessionHasReset = true;
+      // 5h session reset time has elapsed!
+      // Only treat the 5h bucket as refilled to 100% if Weekly quota is NOT exhausted;
+      // when Weekly is at 0%, Google keeps 5h locked at 0% across 5h window rollovers.
+      sessionHasReset = !hasWeeklyBucket || weeklyRem.hasRemaining;
       try {
         QuotaService.getInstance().fetchQuotaForAccount(account.id, true).catch(() => {});
       } catch {}
@@ -198,11 +209,9 @@ export function getAntigravityMetrics(
   }
 
   const modelTs = toEpochMs(modelBucket?.resetAt);
-  const modelHasReset = modelTs !== null && modelTs <= now;
+  const modelHasReset =
+    modelTs !== null && modelTs <= now && (!hasWeeklyBucket || weeklyRem.hasRemaining);
   const modelRem = getBucketRemaining(modelBucket, modelHasReset);
-  const hasWeeklyBucket = Boolean(weeklyBucket);
-  const hasSessionBucket = Boolean(sessionBucket);
-  const weeklyRem = getBucketRemaining(weeklyBucket, weeklyHasReset);
   const sessionRem = getBucketRemaining(sessionBucket, sessionHasReset);
 
   // An account is only exhausted if:

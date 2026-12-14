@@ -193,7 +193,27 @@ export function resolveTargetModelAndProvider(modelStr: string): {
     const rules = ModelRepository.getAllRules();
     const resolved = new RuleEngine(rules).resolveModel(effective);
     targetModel = resolved.model;
-    providerId = resolved.rule?.targetProviderId;
+    const rawRuleProv = resolved.rule?.targetProviderId;
+    if (rawRuleProv) {
+      const ruleTagMatch = rawRuleProv.match(/^([^[\]]+)\[([^[\]]+)\]$/);
+      if (ruleTagMatch) {
+        providerId = ruleTagMatch[1];
+        targetTag = ruleTagMatch[2];
+      } else {
+        providerId = rawRuleProv;
+      }
+    }
+    if (!providerId && targetModel.includes("/")) {
+      const slash = targetModel.indexOf("/");
+      const rawProv = targetModel.slice(0, slash);
+      const tagMatch = rawProv.match(/^([^[\]]+)\[([^[\]]+)\]$/);
+      const candProv = tagMatch ? tagMatch[1] : rawProv;
+      if (isKnownProviderOrAlias(candProv)) {
+        providerId = candProv;
+        if (tagMatch) targetTag = tagMatch[2];
+        targetModel = targetModel.slice(slash + 1);
+      }
+    }
   }
 
   const cleanTarget = stripModelContextMarker(targetModel).model;

@@ -244,6 +244,7 @@ export class QuotaService {
           const resetInText = formatResetTime(resetAt);
 
           quotas.push({
+            key,
             label,
             used,
             total,
