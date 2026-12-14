@@ -20,6 +20,7 @@ import QwenCloudProvider, {
 import { metadata } from "../src/providers/runtime/qwencloud/metadata.js";
 import {
   QWENCLOUD_FREE_TOKENS_PER_MODEL,
+  extractQwenCookie,
   getQwenCloudUsage,
   parseIndividualTokenPlanResponse,
   parseTeamTokenPlanResponse,
@@ -783,10 +784,12 @@ test("QwenCloud - Proxy Failover & Cooldown on FreeTierOnly and Arrearage Errors
   LoadBalancer.reset();
 
   let callCount = 0;
+  let failedAccountId = "";
   let failureMode: "free_tier_400" | "arrearage_403" = "free_tier_400";
-  const upstream = http.createServer((_req, res) => {
+  const upstream = http.createServer((req, res) => {
     callCount++;
     if (callCount === 1) {
+      failedAccountId = req.headers.authorization === "Bearer sk-exhausted" ? acc1 : acc2;
       if (failureMode === "free_tier_400") {
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ code: "FreeTierOnly", message: "Disabled" }));
@@ -871,12 +874,13 @@ test("QwenCloud - Proxy Failover & Cooldown on FreeTierOnly and Arrearage Errors
 
     assert.equal(result1.ok, true, "400 FreeTierOnly must fail over to backup account");
     assert.equal(callCount, 2);
-    assert.equal(cooldownManager.isAccountInCooldown(acc1), true, "Exhausted account must enter cooldown");
+    assert.equal(cooldownManager.isAccountInCooldown(failedAccountId), true, "Exhausted account must enter cooldown");
 
     // 2. 403 Arrearage also triggers rate-limit/quota cooldown and fails over cleanly
     resetAllResilience();
     LoadBalancer.reset();
     callCount = 0;
+    failedAccountId = "";
     failureMode = "arrearage_403";
     const result2 = await executeSingleModel({
       req: { headers: {}, path: "/v1/chat/completions", method: "POST" } as any,
@@ -897,7 +901,7 @@ test("QwenCloud - Proxy Failover & Cooldown on FreeTierOnly and Arrearage Errors
 
     assert.equal(result2.ok, true, "403 Arrearage must fail over to backup account");
     assert.equal(callCount, 2);
-    assert.equal(cooldownManager.isAccountInCooldown(acc1), true, "Arrearage account must enter cooldown");
+    assert.equal(cooldownManager.isAccountInCooldown(failedAccountId), true, "Arrearage account must enter cooldown");
   } finally {
     resetAllResilience();
     LoadBalancer.reset();
@@ -905,4 +909,29 @@ test("QwenCloud - Proxy Failover & Cooldown on FreeTierOnly and Arrearage Errors
     ProviderRepository.deleteAccount(acc2);
     upstream.close();
   }
+});
+
+test("QwenCloud - extractQwenCookie Normalizes Raw Ticket Values and Cookie Headers", () => {
+  assert.equal(
+    extractQwenCookie({ qwenCookie: "Cookie: login_qwencloud_ticket=abc123; login_aliyunid_pk=512" }),
+    "login_qwencloud_ticket=abc123; login_aliyunid_pk=512"
+  );
+  assert.equal(
+    extractQwenCookie({ qwenCookie: "login_qwencloud_ticket=abc123" }),
+    "login_qwencloud_ticket=abc123"
+  );
+  assert.equal(
+    extractQwenCookie({ qwenCookie: "login_qwencloud_ticket=X2VjS2V5VGVzdFZhbHVl==" }),
+    "login_qwencloud_ticket=X2VjS2V5VGVzdFZhbHVl=="
+  );
+  assert.equal(
+    extractQwenCookie({ qwenCookie: "X2VjS2V5VGVzdFZhbHVl==" }),
+    "login_qwencloud_ticket=X2VjS2V5VGVzdFZhbHVl==",
+    "Raw login_qwencloud_ticket value pasted without key name must be wrapped automatically"
+  );
+  assert.equal(
+    extractQwenCookie({ qwenCookie: "X2VjS2V5VGVzdFZhbHVl=" }),
+    "login_qwencloud_ticket=X2VjS2V5VGVzdFZhbHVl="
+  );
+  assert.equal(extractQwenCookie({ qwenCookie: "••••••••" }), "");
 });

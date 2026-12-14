@@ -12,9 +12,24 @@ export function extractQwenCookie(providerSpecificData?: Record<string, any>): s
   ];
   for (const raw of candidates) {
     if (typeof raw !== "string") continue;
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed === "••••••••") continue;
-    return trimmed.replace(/^cookie:\s*/i, "").trim();
+    let cleaned = raw
+      .replace(/^cookie:\s*/i, "")
+      .replace(/[\r\n]+/g, " ")
+      .trim();
+    if (!cleaned || cleaned === "••••••••") continue;
+
+    // If user pasted only the raw login_qwencloud_ticket value from DevTools Application -> Cookies,
+    // wrap it as a cookie pair (avoid treating trailing base64 '=' / '==' padding as a cookie name).
+    if (!cleaned.includes(";")) {
+      const eqIdx = cleaned.indexOf("=");
+      const isTrailingEqualsPadding = eqIdx !== -1 && /^=+$/.test(cleaned.slice(eqIdx));
+      const hasNamedPair = eqIdx > 0 && !isTrailingEqualsPadding && /^[A-Za-z0-9_.-]{2,40}$/.test(cleaned.slice(0, eqIdx).trim());
+      if (!hasNamedPair) {
+        cleaned = `login_qwencloud_ticket=${cleaned}`;
+      }
+    }
+
+    return cleaned;
   }
   return "";
 }

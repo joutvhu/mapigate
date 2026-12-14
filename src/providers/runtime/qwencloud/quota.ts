@@ -34,7 +34,7 @@ export function getLocalFreeQuotaUsage(
     return {
       plan: "Free Quota (1M / model)",
       message:
-        "No local token usage recorded yet (1M free tokens/model tracked locally). Add an optional home.qwencloud.com Cookie in Edit Account to sync live Token Plan quotas.",
+        "No local token usage recorded yet (1M free tokens/model tracked locally). Add login_qwencloud_ticket (or Cookie header) from home.qwencloud.com in Edit Account to sync live Token Plan quotas.",
       quotas: {
         free_allowance: {
           displayName: "Free Allowance (1M tokens/model)",

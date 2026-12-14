@@ -100,8 +100,9 @@ export const metadata: ProviderRegistryItem = {
   optionalCookie: {
     field: "qwenCookie",
     label: "QwenCloud Web Cookie (Optional)",
-    placeholder: "Paste browser Cookie from home.qwencloud.com (for live Token Plan quota)...",
-    hint: "Optional browser Cookie header from home.qwencloud.com (acts like a session/refresh token) to fetch live Individual & Team Token Plan quotas. Leave blank to use local 1M free-token tracking.",
+    placeholder:
+      "login_qwencloud_ticket=...; login_aliyunid_pk=... (or raw login_qwencloud_ticket value)",
+    hint: "In DevTools on home.qwencloud.com: copy Application -> Cookies -> login_qwencloud_ticket (recommended: login_qwencloud_ticket=...; login_aliyunid_pk=...) or the full Cookie header from Network tab. Leave blank for local 1M free-token tracking.",
   },
   quotaOrder: [
     "Team Credits",
