@@ -11,6 +11,7 @@ import { testProviderConnection, testMultipleConnections } from "../../core/scan
 import { maskSensitivePsd } from "../../shared/utils/security.js";
 import { AccountModelRepository } from "../../storage/repositories/accountModelRepo.js";
 import { cooldownManager } from "../../core/resilience/index.js";
+import { QuotaService } from "../../core/usage/quotaService.js";
 import crypto from "node:crypto";
 
 export const providerRouter = Router();
@@ -559,6 +560,7 @@ providerRouter.put("/:id/accounts/:accountId", (req, res) => {
 
     cooldownManager.markSuccess(accountId);
     (cooldownManager as any).clearAccount?.(accountId);
+    QuotaService.getInstance().invalidateAccountCache(accountId);
 
     // If API key was explicitly updated with a new non-empty key, clear cached models so account is fresh
     if (apiKey !== undefined && apiKey !== existing.rawApiKey) {
@@ -592,6 +594,7 @@ providerRouter.delete("/:id/accounts/:accountId", (req, res) => {
   ProviderRepository.deleteAccount(accountId);
   cooldownManager.markSuccess(accountId);
   (cooldownManager as any).clearAccount?.(accountId);
+  QuotaService.getInstance().invalidateAccountCache(accountId);
   res.json({ success: true });
 });
 

@@ -168,7 +168,11 @@ export function recordResilienceFailure(opts: ResilienceFailureOptions): Resilie
   }
 
   // 4. Layer 2: Rate Limit / Quota Exceeded (429, 402, quota error text)
-  if (accountId && isRateLimitOrQuotaError(status, errorText)) {
+  const rateLimitMatched =
+    opts.isRateLimitOrQuota !== undefined
+      ? opts.isRateLimitOrQuota
+      : isRateLimitOrQuotaError(status, errorText);
+  if (accountId && rateLimitMatched) {
     rateLimited = true;
     const parsedMs = parseRateLimitHeaders(headers);
     const appliedMs = parsedMs && parsedMs > 0 ? parsedMs : undefined;

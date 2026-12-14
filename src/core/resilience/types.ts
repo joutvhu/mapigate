@@ -52,6 +52,7 @@ export interface ResilienceFailureOptions {
   status: number;
   errorText?: string;
   headers?: Headers | Record<string, string | string[] | undefined> | null;
+  isRateLimitOrQuota?: boolean;
 }
 
 export interface ResilienceFailureResult {

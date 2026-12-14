@@ -8,9 +8,10 @@ import {
 } from "./quotaParsers.js";
 import { parseIndividualTokenPlanResponse } from "./individualQuotaParser.js";
 import {
+  QWENCLOUD_SYNC_BUDGET_MS,
   fetchIndividualTokenPlan,
   fetchTeamTokenPlan,
-  resolveSecTokenAndNbid,
+  resolveSecToken,
 } from "./quotaFetchers.js";
 
 export {
@@ -79,13 +80,14 @@ export async function getQwenCloudUsage(
   apiKey: string,
   providerSpecificData?: Record<string, any>,
   accountId?: string,
-  options?: { fetchFn?: typeof fetch }
+  options?: { fetchFn?: typeof fetch; timeoutBudgetMs?: number }
 ): Promise<RawProviderQuotaResult> {
   const fetchFn = options?.fetchFn || globalThis.fetch;
   const cookie = extractQwenCookie(providerSpecificData);
 
   if (cookie) {
-    const auth = await resolveSecTokenAndNbid(cookie, fetchFn);
+    const deadline = Date.now() + (options?.timeoutBudgetMs ?? QWENCLOUD_SYNC_BUDGET_MS);
+    const auth = await resolveSecToken(cookie, fetchFn, deadline);
     if (auth.authExpired || !auth.secToken) {
       return {
         plan: "Token Plan (Cookie Expired)",
@@ -96,8 +98,8 @@ export async function getQwenCloudUsage(
     }
 
     const [teamResult, individualResult] = await Promise.all([
-      fetchTeamTokenPlan(cookie, auth.secToken, auth.nbid, fetchFn),
-      fetchIndividualTokenPlan(cookie, auth.secToken, fetchFn),
+      fetchTeamTokenPlan(cookie, auth.secToken, fetchFn, deadline),
+      fetchIndividualTokenPlan(cookie, auth.secToken, fetchFn, deadline),
     ]);
 
     const combinedQuotas: Record<string, RawQuotaBucket> = {

@@ -118,6 +118,9 @@ quotaRouter.put("/accounts/:accountId", async (req, res) => {
       providerSpecificData: mergedPsd,
     });
 
+    // Clear cached snapshot & 30s forced-fetch throttle so the post-edit refresh runs live
+    quotaService.invalidateAccountCache(accountId);
+
     // Re-fetch updated quota for this account
     const updatedQuota = await quotaService.fetchQuotaForAccount(accountId, true);
     res.json({ success: true, account: maskQuotaResult(updatedQuota) });

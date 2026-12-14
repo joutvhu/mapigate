@@ -4,6 +4,7 @@ import type { AccountQuotaResult, NormalizedQuotaItem } from "./types.js";
 import { formatResetTime, parseResetTime, sortNormalizedQuotas } from "./utils.js";
 import { ensureFreshCredentials } from "./tokenHelper.js";
 import { fetchRawQuotaForProvider } from "./handlers/index.js";
+import { maskSensitivePsd } from "../../shared/utils/security.js";
 
 const DEFAULT_CACHE_TTL_MS = 60_000; // 60s cache
 const CLAUDE_CACHE_TTL_MS = 600_000; // 10 min cache for Claude
@@ -82,6 +83,7 @@ export class QuotaService {
             if (dbCached && Array.isArray(dbCached.quotas)) {
               return {
                 ...dbCached,
+                providerSpecificData: maskSensitivePsd(dbCached.providerSpecificData),
                 isActive: account.isActive,
               };
             }
@@ -105,14 +107,16 @@ export class QuotaService {
       try {
         const dbCached = JSON.parse(account.cachedQuotas) as AccountQuotaResult;
         if (dbCached && Array.isArray(dbCached.quotas)) {
-          this.cache.set(accountId, {
-            data: { ...dbCached, isActive: account.isActive },
-            expiresAt: Date.now() + DEFAULT_CACHE_TTL_MS,
-          });
-          return {
+          const sanitizedCached: AccountQuotaResult = {
             ...dbCached,
+            providerSpecificData: maskSensitivePsd(dbCached.providerSpecificData),
             isActive: account.isActive,
           };
+          this.cache.set(accountId, {
+            data: sanitizedCached,
+            expiresAt: Date.now() + DEFAULT_CACHE_TTL_MS,
+          });
+          return sanitizedCached;
         }
       } catch {
         // Fallback to fresh network fetch
@@ -265,7 +269,7 @@ export class QuotaService {
         lastFetchedAt: Date.now(),
         error: rawResult.error,
         message: rawResult.message,
-        providerSpecificData: account.providerSpecificData,
+        providerSpecificData: maskSensitivePsd(account.providerSpecificData),
         sortOrder: account.sortOrder ?? 0,
         createdAt: account.createdAt,
       };
@@ -325,7 +329,7 @@ export class QuotaService {
           quotas: previousQuotas,
           lastFetchedAt: Date.now(),
           error: err?.message || "Failed to fetch quota",
-          providerSpecificData: account.providerSpecificData,
+          providerSpecificData: maskSensitivePsd(account.providerSpecificData),
           sortOrder: account.sortOrder ?? 0,
           createdAt: account.createdAt,
         };
@@ -382,6 +386,7 @@ export class QuotaService {
           if (parsed && Array.isArray(parsed.quotas)) {
             return {
               ...parsed,
+              providerSpecificData: maskSensitivePsd(parsed.providerSpecificData),
               isActive: acc.isActive,
               sortOrder: acc.sortOrder ?? idx,
               createdAt: acc.createdAt,
@@ -498,6 +503,18 @@ export class QuotaService {
       cached.data.isActive = nextState;
     }
     return nextState;
+  }
+
+  /**
+   * Invalidates cached quota and forced-refresh throttle for a single account (e.g. after credential edit)
+   */
+  public invalidateAccountCache(accountId: string): void {
+    this.cache.delete(accountId);
+    this.inFlight.delete(accountId);
+    this.lastForcedFetchAt.delete(accountId);
+    try {
+      ProviderRepository.updateCachedQuota(accountId, null, 0);
+    } catch {}
   }
 
   /**

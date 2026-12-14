@@ -32,6 +32,10 @@ import {
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
 import { LogRepository } from "../src/storage/repositories/logRepo.js";
 import { getDatabase } from "../src/storage/database.js";
+import { QuotaService } from "../src/core/usage/quotaService.js";
+import { executeSingleModel } from "../src/server/proxy/singleModelExecutor.js";
+import { LoadBalancer } from "../src/core/router/loadBalancer.js";
+import { cooldownManager, resetAllResilience } from "../src/core/resilience/index.js";
 import type { ProviderRequestContext } from "../src/providers/core/types.js";
 
 test("QwenCloud - Metadata, Registry, Alias Isolation, and Community Catalog Promotion", () => {
@@ -589,5 +593,316 @@ test("QwenCloud - Cookie Masking, Export Sanitization, and Masked Update Preserv
   } finally {
     ProviderRepository.deleteAccount(accId);
     server.close();
+  }
+});
+
+test("QwenCloud - HTML Login Redirect with Stale sec_token and Timeout Budget Enforcement", async () => {
+  const db = getDatabase();
+  const accId = `acc_qc_html_${Date.now()}`;
+  ProviderRepository.ensureProviderExists("qwencloud");
+  ProviderRepository.addAccount({
+    id: accId,
+    providerId: "qwencloud",
+    name: "Stale Cookie Account",
+    rawApiKey: "sk-sp-test",
+    providerSpecificData: { region: "token-plan" },
+  });
+
+  try {
+    // 1. 200 HTML login redirect from info.json with a stale sec_token= in cookie must report Cookie Expired, not Free Quota
+    const htmlRedirectFetch: typeof fetch = async () =>
+      new Response("<!DOCTYPE html><html><body>Login</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+
+    const htmlResult = await getQwenCloudUsage(
+      "sk-sp-test",
+      { qwenCookie: "login_aliyunid=alice; sec_token=stale_old_token" },
+      accId,
+      { fetchFn: htmlRedirectFetch }
+    );
+    assert.equal(htmlResult.plan, "Token Plan (Cookie Expired)");
+    assert.match(htmlResult.message || "", /expired|unauthorized/i);
+    assert.deepEqual(htmlResult.quotas, {});
+
+    // 2. 500 on info.json + 200 HTML login redirect on gateway endpoints must also report Cookie Expired
+    const mixedHtmlFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/tool/user/info.json")) {
+        return new Response("Bad Gateway", { status: 502 });
+      }
+      return new Response("<html>SSO Redirect</html>", { status: 200 });
+    };
+    const mixedResult = await getQwenCloudUsage(
+      "sk-sp-test",
+      { qwenCookie: "login_aliyunid=alice; sec_token=stale_old_token" },
+      accId,
+      { fetchFn: mixedHtmlFetch }
+    );
+    assert.equal(mixedResult.plan, "Token Plan (Cookie Expired)");
+    assert.deepEqual(mixedResult.quotas, {});
+
+    // 3. Slow/stalled LoadHumanInfo and info.json stay bounded well below QuotaService's 8s timeout
+    const slowFetch: typeof fetch = async (_input, init) => {
+      return await new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          resolve(new Response(JSON.stringify({ data: { Data: {} } }), { status: 200 }));
+        }, 5000);
+        init?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("Aborted"));
+        });
+      });
+    };
+
+    const start = Date.now();
+    const boundedResult = await getQwenCloudUsage(
+      "sk-sp-test",
+      { qwenCookie: "login_aliyunid=alice; sec_token=cached_sec" },
+      accId,
+      { fetchFn: slowFetch, timeoutBudgetMs: 450 }
+    );
+    const elapsed = Date.now() - start;
+    assert.ok(elapsed < 1500, `Expected bounded sync < 1500ms, got ${elapsed}ms`);
+    assert.ok(boundedResult.quotas);
+  } finally {
+    db.run("DELETE FROM request_logs WHERE account_id = ?", accId);
+    db.run("DELETE FROM daily_usage_stats WHERE account_id = ?", accId);
+    ProviderRepository.deleteAccount(accId);
+  }
+});
+
+test("QwenCloud - QuotaService Masks cached_quotas and Clears 30s Throttle on Credential Update", async () => {
+  const db = getDatabase();
+  const quotaService = QuotaService.getInstance();
+  quotaService.clearCache();
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const port = (server.address() as any).port;
+
+  const accId = `acc_qc_qs_${Date.now()}`;
+  const secretCookie = "login_aliyunid=secret_user; sec_token=super_secret_token";
+
+  const origFetch = globalThis.fetch;
+  try {
+    ProviderRepository.ensureProviderExists("qwencloud");
+    ProviderRepository.addAccount({
+      id: accId,
+      providerId: "qwencloud",
+      name: "Quota Cache Security",
+      rawApiKey: "sk-sp-secret",
+      providerSpecificData: {
+        region: "token-plan",
+        qwenCookie: secretCookie,
+      },
+    });
+
+    // Mock only QwenCloud external quota endpoints; forward local HTTP test requests
+    let currentCookieMode: "expired" | "valid" = "expired";
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      if (url.startsWith(`http://127.0.0.1:${port}`)) {
+        return origFetch(input, init);
+      }
+      if (currentCookieMode === "expired") {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      if (url.includes("/tool/user/info.json")) {
+        return new Response(JSON.stringify({ data: { secToken: "sec_refreshed" } }), { status: 200 });
+      }
+      if (url.includes("%2Fusage")) {
+        return new Response(
+          JSON.stringify({ data: { Data: { per5HourPercentage: 15, per1WeekPercentage: 25 } } }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("%2Fsubscription")) {
+        return new Response(JSON.stringify({ data: { Data: { specCode: "tp_pro" } } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ data: { Data: {} } }), { status: 200 });
+    }) as typeof fetch;
+
+    // 1. First forced fetch hits expired cookie and writes cached_quotas to SQLite
+    const firstQuota = await quotaService.fetchQuotaForAccount(accId, true);
+    assert.equal(firstQuota.plan, "Token Plan (Cookie Expired)");
+    assert.equal(firstQuota.providerSpecificData?.qwenCookie, "••••••••");
+
+    const row = db.get<{ cached_quotas: string }>(
+      "SELECT cached_quotas FROM provider_accounts WHERE id = ?",
+      accId
+    );
+    assert.ok(row?.cached_quotas, "cached_quotas must be written");
+    assert.equal(
+      row!.cached_quotas.includes("super_secret_token"),
+      false,
+      "Plaintext qwenCookie must NEVER be persisted into provider_accounts.cached_quotas"
+    );
+    assert.equal(
+      JSON.parse(row!.cached_quotas).providerSpecificData.qwenCookie,
+      "••••••••"
+    );
+
+    // 2. Immediately update cookie via PUT /api/quota/accounts/:accountId (within 30s throttle window)
+    currentCookieMode = "valid";
+    const putQuotaRes = await origFetch(`http://127.0.0.1:${port}/api/quota/accounts/${accId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Quota Cache Security",
+        isActive: true,
+        providerSpecificData: {
+          region: "token-plan",
+          qwenCookie: "login_aliyunid=new_user; sec_token=new_cookie",
+        },
+      }),
+    });
+    assert.equal(putQuotaRes.status, 200);
+    const putQuotaJson: any = await putQuotaRes.json();
+    assert.notEqual(
+      putQuotaJson.account.plan,
+      "Token Plan (Cookie Expired)",
+      "PUT /api/quota/accounts/:accountId must bypass 30s throttle and fetch updated cookie live"
+    );
+    assert.ok(
+      putQuotaJson.account.quotas.some((q: any) => q.label === "Session (5h)"),
+      "Updated cookie must immediately yield live Session (5h) quota"
+    );
+    assert.equal(putQuotaJson.account.providerSpecificData.qwenCookie, "••••••••");
+  } finally {
+    globalThis.fetch = origFetch;
+    quotaService.clearCache();
+    ProviderRepository.deleteAccount(accId);
+    server.close();
+  }
+});
+
+test("QwenCloud - Proxy Failover & Cooldown on FreeTierOnly and Arrearage Errors", async () => {
+  resetAllResilience();
+  LoadBalancer.reset();
+
+  let callCount = 0;
+  let failureMode: "free_tier_400" | "arrearage_403" = "free_tier_400";
+  const upstream = http.createServer((_req, res) => {
+    callCount++;
+    if (callCount === 1) {
+      if (failureMode === "free_tier_400") {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ code: "FreeTierOnly", message: "Disabled" }));
+        return;
+      }
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ code: "Arrearage", message: "Access denied, account overdue" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        id: "chatcmpl_qc_ok",
+        object: "chat.completion",
+        model: "qwen3.8-max",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+      })
+    );
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+  const upstreamPort = (upstream.address() as any).port;
+
+  const acc1 = `acc_qc_fail1_${Date.now()}`;
+  const acc2 = `acc_qc_fail2_${Date.now()}`;
+
+  try {
+    ProviderRepository.ensureProviderExists("qwencloud");
+    ProviderRepository.addAccount({
+      id: acc1,
+      providerId: "qwencloud",
+      name: "Exhausted Free Account",
+      rawApiKey: "sk-exhausted",
+      providerSpecificData: { baseUrl: `http://127.0.0.1:${upstreamPort}/v1` },
+      sortOrder: 0,
+    });
+    ProviderRepository.addAccount({
+      id: acc2,
+      providerId: "qwencloud",
+      name: "Backup Paid Account",
+      rawApiKey: "sk-backup",
+      providerSpecificData: { baseUrl: `http://127.0.0.1:${upstreamPort}/v1` },
+      sortOrder: 1,
+    });
+
+    const makeMockRes = () => ({
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      status() { return this; },
+      json() { return this; },
+      send() { return this; },
+      setHeader() { return this; },
+      flushHeaders() {},
+      writeHead() { return this; },
+      write() { return true; },
+      end() { this.writableEnded = true; return this; },
+      on() { return this; },
+      once() { return this; },
+      removeListener() { return this; },
+    });
+
+    // 1. 400 FreeTierOnly triggers account cooldown and fails over to backup account
+    callCount = 0;
+    failureMode = "free_tier_400";
+    const result1 = await executeSingleModel({
+      req: { headers: {}, path: "/v1/chat/completions", method: "POST" } as any,
+      res: makeMockRes() as any,
+      body: {
+        model: "qwencloud/qwen3.8-max",
+        messages: [{ role: "user", content: "hi" }],
+        stream: false,
+      },
+      modelStr: "qwencloud/qwen3.8-max",
+      clientFormat: "openai",
+      requestId: "req_qc_failover_1",
+      startTime: Date.now(),
+      clientTool: "test",
+      rawModel: "qwencloud/qwen3.8-max",
+      rtkStats: { compressedTokens: 0, tokensSaved: 0 },
+    });
+
+    assert.equal(result1.ok, true, "400 FreeTierOnly must fail over to backup account");
+    assert.equal(callCount, 2);
+    assert.equal(cooldownManager.isAccountInCooldown(acc1), true, "Exhausted account must enter cooldown");
+
+    // 2. 403 Arrearage also triggers rate-limit/quota cooldown and fails over cleanly
+    resetAllResilience();
+    LoadBalancer.reset();
+    callCount = 0;
+    failureMode = "arrearage_403";
+    const result2 = await executeSingleModel({
+      req: { headers: {}, path: "/v1/chat/completions", method: "POST" } as any,
+      res: makeMockRes() as any,
+      body: {
+        model: "qwencloud/qwen3.8-max",
+        messages: [{ role: "user", content: "hi" }],
+        stream: false,
+      },
+      modelStr: "qwencloud/qwen3.8-max",
+      clientFormat: "openai",
+      requestId: "req_qc_failover_2",
+      startTime: Date.now(),
+      clientTool: "test",
+      rawModel: "qwencloud/qwen3.8-max",
+      rtkStats: { compressedTokens: 0, tokensSaved: 0 },
+    });
+
+    assert.equal(result2.ok, true, "403 Arrearage must fail over to backup account");
+    assert.equal(callCount, 2);
+    assert.equal(cooldownManager.isAccountInCooldown(acc1), true, "Arrearage account must enter cooldown");
+  } finally {
+    resetAllResilience();
+    LoadBalancer.reset();
+    ProviderRepository.deleteAccount(acc1);
+    ProviderRepository.deleteAccount(acc2);
+    upstream.close();
   }
 });

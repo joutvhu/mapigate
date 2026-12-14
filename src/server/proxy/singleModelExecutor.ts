@@ -333,6 +333,7 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
         : recordResilienceFailure({
             providerId: targetProviderId, accountId: account?.id, model: targetModel,
             status: customResult.status, errorText: cleanErrText,
+            isRateLimitOrQuota: provider.isRateLimitOrQuotaError?.(customResult.status, cleanErrText),
           });
 
       const shouldFailover =
@@ -518,6 +519,7 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
         model: targetModel,
         status: 502,
         errorText: cleanErrText,
+        isRateLimitOrQuota: provider.isRateLimitOrQuotaError?.(502, cleanErrText),
       });
 
       const durationMs = Date.now() - startTime;
@@ -613,6 +615,7 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
       const resFailure = recordResilienceFailure({
         providerId: targetProviderId, accountId: account?.id, model: targetModel,
         status: upstreamRes.status, errorText: cleanErrText, headers: upstreamRes.headers,
+        isRateLimitOrQuota: provider.isRateLimitOrQuotaError?.(upstreamRes.status, cleanErrText),
       });
 
       const shouldFailover =
@@ -731,6 +734,7 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
         model: targetModel,
         status: nonStreamRes.status,
         errorText: cleanErrText,
+        isRateLimitOrQuota: provider.isRateLimitOrQuotaError?.(nonStreamRes.status, cleanErrText),
       });
 
       if ((resFailure.rateLimited || nonStreamRes.status === 429 || nonStreamRes.status === 503) && account) {
