@@ -143,8 +143,8 @@ export async function getMimoUsage(
   return {
     plan: planName,
     message: isTokenPlan
-      ? "Add an optional mimo.mi.com Cookie in Edit Account to sync live Token Plan quota."
-      : "Xiaomi Token Plan does not provide an upstream quota API for standalone API keys.",
+      ? "Xiaomi Token Plan does not provide an upstream quota API for standalone API keys."
+      : "Add an optional mimo.mi.com Cookie in Edit Account to sync live Token Plan quota.",
     quotas: {},
   };
 }

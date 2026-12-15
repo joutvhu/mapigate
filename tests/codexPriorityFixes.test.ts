@@ -316,7 +316,17 @@ test("Codex account selection fails over before headers", async () => {
     LoadBalancer.reset();
     getProviderCircuitBreaker("codex").reset();
     let calls = 0;
-    globalThis.fetch = (async () => sse([++calls === 1 ? preamble + overload : preamble + delta + completed])) as typeof fetch;
+    globalThis.fetch = (async (fetchUrl: any) => {
+      // Count only upstream request attempts: internal quota lookups (wham/usage) during
+      // failover account selection are not request attempts.
+      if (!String(fetchUrl).includes("/codex/responses")) {
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return sse([++calls === 1 ? preamble + overload : preamble + delta + completed]);
+    }) as typeof fetch;
     const res = response();
     assert.equal((await executeSingleModel(options(res))).ok, true);
     assert.equal(calls, 2);
@@ -603,7 +613,17 @@ test("Codex statusless validation error after metadata preserves details and ski
       LoadBalancer.reset();
       getProviderCircuitBreaker("codex").reset();
       calls = 0;
-      globalThis.fetch = (async () => sse([++calls === 1 ? preamble + errPayload : preamble + delta + completed])) as typeof fetch;
+      globalThis.fetch = (async (fetchUrl: any) => {
+        // Count only upstream request attempts: internal quota lookups (wham/usage) during
+        // failover account selection are not request attempts.
+        if (!String(fetchUrl).includes("/codex/responses")) {
+          return new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return sse([++calls === 1 ? preamble + errPayload : preamble + delta + completed]);
+      }) as typeof fetch;
       const failoverRes = response();
       const failoverResult = await executeSingleModel(makeOptions(failoverRes, "responses"));
       assert.equal(failoverResult.ok, true);

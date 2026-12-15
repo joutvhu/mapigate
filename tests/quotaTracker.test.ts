@@ -252,7 +252,7 @@ test("Antigravity - parseWeeklyQuotaSummary accurately extracts weekly and sessi
   assert.equal(parsed.claude_gpt_session.remainingPercentage, 10);
 });
 
-test("Antigravity - parseWeeklyQuotaSummary extracts Gemini 4 Argon weekly quota when supported", () => {
+test("Antigravity - parseWeeklyQuotaSummary consolidates Gemini 4 Argon into the unified Gemini bucket", () => {
   const supportedPayload = {
     groups: [
       {
@@ -310,11 +310,9 @@ test("Antigravity - parseWeeklyQuotaSummary extracts Gemini 4 Argon weekly quota
   assert.ok(parsedSupported.claude_gpt_weekly);
   assert.equal(parsedSupported.claude_gpt_weekly.remainingPercentage, 100);
 
-  assert.ok(parsedSupported.gemini_4_argon_weekly);
-  assert.equal(parsedSupported.gemini_4_argon_weekly.displayName, "Gemini 4 Argon (Weekly)");
-  assert.equal(parsedSupported.gemini_4_argon_weekly.remainingPercentage, 100);
-  assert.equal(parsedSupported.gemini_4_argon_weekly.used, 0);
-  assert.equal(parsedSupported.gemini_4_argon_weekly.total, 4000);
+  // Argon groups fold into the unified Gemini bucket; no separate argon bucket key
+  assert.equal(parsedSupported.gemini_4_argon_weekly, undefined);
+  assert.equal(parsedSupported.gemini_4_argon_session, undefined);
 
   // When account does not support Argon, gemini_4_argon_weekly must NOT be present
   const unsupportedPayload = {

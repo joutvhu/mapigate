@@ -38,6 +38,8 @@ const ANTIGRAVITY_MODELS = [
   "gemini-4-hydrogen-high",
   "gemini-4-hydrogen-low",
   "gemini-4-hydrogen-medium",
+  "gemini-4-hydrogen-sonar",
+  "gemini-4-hydrogen-tiered-high",
   "gemini-4-hydrogen-tiered-xhigh",
   "gemini-4-hydrogen-xhigh",
   "gemini-4-neon-high",
