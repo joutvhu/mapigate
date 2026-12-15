@@ -22,6 +22,29 @@ import {
   MitmRepository,
 } from "../src/storage/repositories/mitmRepo.js";
 import { checkAllDNSStatus } from "../src/mitm/dns/dnsConfig.js";
+import { resolveModelMapping } from "../src/mitm/server.js";
+import { ToolMappingRepository } from "../src/storage/repositories/toolMappingRepo.js";
+
+const ANTIGRAVITY_MODELS = [
+  "claude-opus-5-5-high",
+  "claude-opus-5-5-low",
+  "claude-opus-5-5-medium",
+  "claude-sonnet-5-5-high",
+  "claude-sonnet-5-5-low",
+  "claude-sonnet-5-5-medium",
+  "gemini-4-carbon-high",
+  "gemini-4-carbon-low",
+  "gemini-4-carbon-medium",
+  "gemini-4-hydrogen-high",
+  "gemini-4-hydrogen-low",
+  "gemini-4-hydrogen-medium",
+  "gemini-4-hydrogen-tiered-xhigh",
+  "gemini-4-hydrogen-xhigh",
+  "gemini-4-neon-high",
+  "gemini-4-neon-low",
+  "gemini-4-neon-medium",
+  "gemini-4-neon-xhigh",
+];
 
 describe("MITM Tool Hosts and Routing Alignment", () => {
   it("defines exact verified domains for all 3 tools", () => {
@@ -180,15 +203,10 @@ describe("MITM Tool Hosts and Routing Alignment", () => {
 
   it("provides comprehensive default model mappings for all tools with empty target models", () => {
     const agDefaults = getDefaultMappings("antigravity");
-    assert.ok(agDefaults.length >= 20);
-    assert.ok(agDefaults.some((m) => m.sourceModel === "gemini-3.8-flash-high"));
-    assert.ok(agDefaults.some((m) => m.sourceModel === "gemini-4-argon"));
-    assert.ok(agDefaults.some((m) => m.sourceModel === "gemini-4-argon-high"));
-    assert.ok(agDefaults.some((m) => m.sourceModel === "gemini-4-carbon"));
-    assert.ok(agDefaults.some((m) => m.sourceModel === "gemini-4-carbon-high"));
-    assert.ok(agDefaults.some((m) => m.sourceModel === "gemini-4-hydrogen"));
-    assert.ok(agDefaults.some((m) => m.sourceModel === "gemini-4-hydrogen-high"));
-    assert.ok(agDefaults.some((m) => m.sourceModel === "claude-sonnet-5.5-thinking"));
+    assert.deepEqual(agDefaults.map((m) => m.sourceModel).sort(), [...ANTIGRAVITY_MODELS].sort());
+    assert.deepEqual(DEFAULT_ANTIGRAVITY_MAPPINGS, agDefaults);
+    assert.deepEqual(Object.keys(MODEL_SYNONYMS.antigravity || {}), []);
+    assert.deepEqual(MODEL_PATTERNS.antigravity || [], []);
 
     const kiroDefaults = getDefaultMappings("kiro");
     assert.ok(kiroDefaults.some((m) => m.sourceModel === "auto"));
@@ -202,6 +220,31 @@ describe("MITM Tool Hosts and Routing Alignment", () => {
     // Invariant: all default target models must be empty string
     for (const mapping of [...agDefaults, ...kiroDefaults, ...copilotDefaults]) {
       assert.equal(mapping.targetModel, "", `Default mapping for '${mapping.sourceModel}' must have empty targetModel`);
+    }
+  });
+
+  it("resets Antigravity mappings to the selected model variants", () => {
+    MitmRepository.updateMapping("antigravity", "gemini-4-neon-high", "custom/neon-high");
+    MitmRepository.updateMapping("antigravity", "gemini-4-argon-high", "custom/argon-high");
+
+    const reset = MitmRepository.resetMappings("antigravity");
+    assert.deepEqual(reset.map((m) => m.sourceModel).sort(), [...ANTIGRAVITY_MODELS].sort());
+    assert.equal(reset.find((m) => m.sourceModel === "gemini-4-neon-high")?.targetModel, "custom/neon-high");
+    assert.equal(reset.find((m) => m.sourceModel === "gemini-4-argon-high"), undefined);
+
+    for (const model of ANTIGRAVITY_MODELS) {
+      MitmRepository.updateMapping("antigravity", model, `custom/${model}`);
+    }
+    for (const model of ANTIGRAVITY_MODELS) {
+      assert.equal(resolveModelMapping("antigravity", model), `custom/${model}`);
+    }
+    assert.equal(resolveModelMapping("antigravity", "claude-opus-5.5-high"), "custom/claude-opus-5-5-high");
+    assert.equal(resolveModelMapping("antigravity", "gemini-4-argon-high"), null);
+    assert.equal(resolveModelMapping("antigravity", "claude-sonnet-4-6"), null);
+    assert.equal(resolveModelMapping("antigravity", "gemini-3.8-flash-high"), null);
+
+    for (const model of ANTIGRAVITY_MODELS) {
+      ToolMappingRepository.deleteMapping("antigravity", model);
     }
   });
 

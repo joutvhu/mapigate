@@ -491,9 +491,12 @@ describe("MITM Model Augmentation & Discovery Interception", () => {
       // Verify original preserved
       assert.ok(augmented.models["gemini-2.0-flash"]);
 
-      // Verify catalog injected into models map
-      assert.ok(augmented.models["claude-sonnet-5.5-thinking"]);
-      assert.ok(augmented.models["gemini-3.8-flash-high"]);
+      // Verify only the selected default model families are injected
+      assert.ok(augmented.models["claude-sonnet-5-5-high"]);
+      assert.ok(augmented.models["gemini-4-carbon-medium"]);
+      assert.ok(augmented.models["gemini-4-hydrogen-tiered-xhigh"]);
+      assert.equal(augmented.models["gemini-3.8-flash-high"], undefined);
+      assert.equal(augmented.models["gemini-4-argon-high"], undefined);
 
       // Verify agentModelSorts updated with model IDs in groups[0] (Antigravity IDE only reads groups[0])
       const groups = augmented.agentModelSorts[0].groups;
@@ -501,16 +504,25 @@ describe("MITM Model Augmentation & Discovery Interception", () => {
 
       const primaryModelIds = groups[0].modelIds || [];
       assert.ok(primaryModelIds.includes("gemini-2.0-flash"));
-      assert.ok(primaryModelIds.includes("claude-sonnet-5.5-high"));
-      assert.ok(primaryModelIds.includes("gemini-3.8-flash-high"));
-      assert.ok(primaryModelIds.includes("gemini-4-argon-high"));
+      assert.ok(primaryModelIds.includes("claude-sonnet-5-5-high"));
+      assert.ok(primaryModelIds.includes("gemini-4-carbon-medium"));
       assert.ok(primaryModelIds.includes("gemini-4-hydrogen-xhigh"));
+      assert.ok(primaryModelIds.includes("gemini-4-neon-high"));
 
-      // Verify unsuffixed base IDs and "(Thinking)"-only entries are omitted from groups[0] when effort variants exist
-      assert.ok(!primaryModelIds.includes("gemini-4-argon"), "Unsuffixed base ID should not duplicate effort group");
-      assert.ok(!primaryModelIds.includes("gemini-4-hydrogen"), "Unsuffixed base ID should not duplicate effort group");
-      assert.ok(!primaryModelIds.includes("claude-sonnet-5.5-thinking"), "Thinking-only entry should not duplicate effort group");
-      assert.ok(!primaryModelIds.includes("claude-opus-5.5-thinking"), "Thinking-only entry should not duplicate effort group");
+      const groupedVariants = augmentAntigravityModelsPayload({
+        models: {
+          "gemini-4-neon": { displayName: "Gemini 4 Neon" },
+          "claude-sonnet-5-5": { displayName: "Claude Sonnet 5.5 (Thinking)" },
+        },
+        agentModelSorts: [{
+          displayName: "Recommended",
+          groups: [{ displayName: "Recommended", modelIds: ["gemini-4-neon", "claude-sonnet-5-5"] }],
+        }],
+      });
+      assert.ok(!groupedVariants.agentModelSorts[0].groups[0].modelIds.includes("gemini-4-neon"));
+      assert.ok(!groupedVariants.agentModelSorts[0].groups[0].modelIds.includes("claude-sonnet-5-5"));
+      assert.ok(groupedVariants.agentModelSorts[0].groups[0].modelIds.includes("gemini-4-neon-high"));
+      assert.ok(groupedVariants.agentModelSorts[0].groups[0].modelIds.includes("claude-sonnet-5-5-high"));
 
       // Verify no duplicate displayNames in groups[0]
       const primaryLabels = primaryModelIds.map((id: string) =>
