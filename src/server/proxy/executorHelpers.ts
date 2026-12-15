@@ -5,6 +5,7 @@ import { ComboRepository } from "../../storage/repositories/comboRepo.js";
 import { ModelRepository } from "../../storage/repositories/modelRepo.js";
 import { ProviderRepository } from "../../storage/repositories/providerRepo.js";
 import { PROVIDER_REGISTRY, getRegistryProvider } from "../../shared/constants/providerRegistry.js";
+import { readOriginalRequest } from "../../shared/types/originalRequest.js";
 import { logger, LogSymbol } from "../../shared/logger.js";
 import { normalizeModelCompareKey } from "../../shared/utils/modelUtils.js";
 import { cooldownManager, outputCapMemory, proposeRequestCorrection } from "../../core/resilience/index.js";
@@ -159,6 +160,17 @@ export function extractSessionId(req?: any, body?: any): string | undefined {
     extractClaudeMetadataSessionId(body?.metadata?.user_id);
   if (typeof clientBodyId === "string" && clientBodyId.trim()) {
     return clientBodyId.trim();
+  }
+
+  // Fallback: the original Cloud Code PA envelope sessionId captured at the MITM
+  // boundary (`mapigateOriginalRequest`, internal to the pipeline). Keys LoadBalancer
+  // session stickiness for an intercepted Antigravity Desktop session. Protocol
+  // correctness only — Google's Antigravity Additional Terms prohibit using Antigravity
+  // OAuth/entitlements outside the official runtime.
+  const originalSessionId = readOriginalRequest(body)?.envelope.sessionId;
+  if (originalSessionId !== undefined) {
+    const normalized = String(originalSessionId).trim();
+    if (normalized) return normalized;
   }
 
   return undefined;

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createClientAbortSignal, fetchRouter, waitForDrainOrClose } from "../base.js";
+import { readOriginalRequest } from "../../../shared/types/originalRequest.js";
 import {
   convertGeminiToOpenAI,
   convertOpenAIToGeminiResponse,
@@ -21,7 +22,22 @@ export async function interceptAntigravity(
     const rawBody = JSON.parse(bodyBuffer.toString("utf-8")) as GeminiRequestBody;
     const openaiPayload = convertGeminiToOpenAI(rawBody, mappedModel, !!isStream, req.headers);
 
-    const routerRes = await fetchRouter(openaiPayload, "/v1/chat/completions", req.headers, { signal });
+    // Account orchestration (session stickiness keying, same pattern as interceptKiro):
+    // forward the captured Cloud Code PA envelope sessionId as `x-session-id` on the
+    // router hop so LoadBalancer session stickiness (1h TTL) pins the whole intercepted
+    // Antigravity Desktop session to one Mapigate-chosen account. This is protocol
+    // correctness only and does not make the raw-proxy architecture ToS-compliant
+    // (Google's Antigravity Additional Terms prohibit using Antigravity OAuth/entitlements
+    // outside the official runtime).
+    const originalSessionId = readOriginalRequest(openaiPayload)?.envelope.sessionId;
+    const normalizedSessionId =
+      originalSessionId !== undefined ? String(originalSessionId).trim() : "";
+    const routerHeaders: Record<string, string> = {
+      ...(req.headers as Record<string, string>),
+      ...(normalizedSessionId ? { "x-session-id": normalizedSessionId } : {}),
+    };
+
+    const routerRes = await fetchRouter(openaiPayload, "/v1/chat/completions", routerHeaders, { signal });
 
     if (!routerRes.ok) {
       const errText = await routerRes.text().catch(() => "");
