@@ -1,7 +1,14 @@
-import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+type NodeChildProcess = typeof import("node:child_process");
+type NodeFs = typeof import("node:fs");
+type NodeOs = typeof import("node:os");
+type NodePath = typeof import("node:path");
+
+function getNodeBuiltin<T>(specifier: string): T | null {
+  if (typeof process === "undefined" || typeof process.getBuiltinModule !== "function") {
+    return null;
+  }
+  return (process.getBuiltinModule(specifier) as T | undefined) ?? null;
+}
 
 /**
  * Antigravity client build identity (IDE version + Google Piper changelist) — single source of truth.
@@ -119,6 +126,8 @@ export function parseStampCl(stamp: string): string | null {
 }
 
 function readAsarPackageJsonVersionFromFile(filePath: string): string | null {
+  const fs = getNodeBuiltin<NodeFs>("node:fs");
+  if (!fs) return null;
   let fd: number | null = null;
   try {
     if (!fs.existsSync(filePath)) return null;
@@ -148,24 +157,31 @@ function readAsarPackageJsonVersionFromFile(filePath: string): string | null {
 }
 
 function isAutoDetectionDisabled(): boolean {
-  return process.env.MAPIGATE_TEST === "1" || process.env.NODE_ENV === "test";
+  const env = typeof process !== "undefined" && process.env ? process.env : {};
+  return env.MAPIGATE_TEST === "1" || env.NODE_ENV === "test";
 }
 
 function candidateInstallRoots(): string[] {
+  const path = getNodeBuiltin<NodePath>("node:path");
+  if (!path) return [];
+  const env = typeof process !== "undefined" && process.env ? process.env : {};
   const roots: string[] = [];
-  const configured = (process.env.MAPIGATE_ANTIGRAVITY_CLIENT_PATH || "").trim();
+  const configured = (env.MAPIGATE_ANTIGRAVITY_CLIENT_PATH || "").trim();
   if (configured) roots.push(configured);
-  const localAppData = process.env.LOCALAPPDATA || "";
+  const localAppData = env.LOCALAPPDATA || "";
   if (localAppData) roots.push(path.join(localAppData, "Programs", "antigravity"));
-  const programFiles = process.env.ProgramW6432 || process.env.ProgramFiles || "";
+  const programFiles = env.ProgramW6432 || env.ProgramFiles || "";
   if (programFiles) roots.push(path.join(programFiles, "Antigravity", "Antigravity IDE"));
   return roots.filter((root, idx) => root && roots.indexOf(root) === idx);
 }
 
 function readStampCl(exePath: string): string | null {
+  const fs = getNodeBuiltin<NodeFs>("node:fs");
+  const childProcess = getNodeBuiltin<NodeChildProcess>("node:child_process");
+  if (!fs || !childProcess) return null;
   try {
     if (!fs.existsSync(exePath)) return null;
-    const out = execFileSync(exePath, ["--stamp"], {
+    const out = childProcess.execFileSync(exePath, ["--stamp"], {
       timeout: 5000,
       windowsHide: true,
       encoding: "utf8",
@@ -178,6 +194,9 @@ function readStampCl(exePath: string): string | null {
 
 /** Lazy, memoized detection of the real installed client (skipped under MAPIGATE_TEST/NODE_ENV=test). */
 function detectClientBuild(): { version: string; cl: string } | null {
+  const os = getNodeBuiltin<NodeOs>("node:os");
+  const path = getNodeBuiltin<NodePath>("node:path");
+  if (!os || !path) return null;
   let version: string | null = null;
   let cl: string | null = null;
   if (isAutoDetectionDisabled()) return null;
@@ -210,8 +229,9 @@ function getDetectedBuild(): { version: string; cl: string } | null {
 }
 
 export function getAntigravityClientBuild(): AntigravityClientBuild {
-  const envVersion = (process.env.MAPIGATE_ANTIGRAVITY_CLIENT_VERSION || "").trim();
-  const envCl = (process.env.MAPIGATE_ANTIGRAVITY_CLIENT_CL || "").trim();
+  const env = typeof process !== "undefined" && process.env ? process.env : {};
+  const envVersion = (env.MAPIGATE_ANTIGRAVITY_CLIENT_VERSION || "").trim();
+  const envCl = (env.MAPIGATE_ANTIGRAVITY_CLIENT_CL || "").trim();
   const detected = getDetectedBuild();
   if (envVersion || envCl) {
     return {

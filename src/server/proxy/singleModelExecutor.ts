@@ -327,6 +327,13 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
       const dispatchSingleModel: SingleModelHandler = async (mBody: any, mStr: string, isP: boolean = false) => {
         return executeSingleModel({ ...options, body: mBody, modelStr: mStr, isPanel: isP });
       };
+      // Defense in depth: only antigravity opts into `mapigateOriginalRequest`. Strip it
+      // from the body of any other custom-execute provider so the internal material can
+      // never reach a third-party upstream (combo keeps it: it re-dispatches to a
+      // sub-model that may be antigravity, which strips/consumes it per sub-model).
+      if (provider.id !== "antigravity") {
+        stripOriginalRequest(context.body);
+      }
       let customResult: ModelCallResult;
       try {
         customResult = await provider.execute(context, dispatchSingleModel);
