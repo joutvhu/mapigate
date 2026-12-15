@@ -19,7 +19,7 @@ export async function interceptAntigravity(
   const { signal, cleanup } = createClientAbortSignal(req, res);
   try {
     const rawBody = JSON.parse(bodyBuffer.toString("utf-8")) as GeminiRequestBody;
-    const openaiPayload = convertGeminiToOpenAI(rawBody, mappedModel, !!isStream);
+    const openaiPayload = convertGeminiToOpenAI(rawBody, mappedModel, !!isStream, req.headers);
 
     const routerRes = await fetchRouter(openaiPayload, "/v1/chat/completions", req.headers, { signal });
 

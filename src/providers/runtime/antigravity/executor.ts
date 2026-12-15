@@ -22,6 +22,7 @@ import {
 import { loadCodeAssist, refreshGoogleOAuthToken } from "./routes.js";
 import { models } from "./models.js";
 import { getAntigravityUserAgent } from "./clientBuild.js";
+import { resolveOriginalEnvelopeReuse } from "./originalEnvelope.js";
 import {
   cleanJSONSchemaForAntigravity,
   normalizeGeminiContents,
@@ -304,6 +305,12 @@ export async function executeAntigravity(
   const rawSessionId = resolveSessionId(req, body, accountIdentifier);
   const sessionId = toNumericSessionId(rawSessionId);
 
+  // Opt-in reuse of the intercepted Cloud Code PA envelope material carried in
+  // `mapigateOriginalRequest` (protocol correctness only — Google's Antigravity
+  // Additional Terms prohibit using Antigravity OAuth/entitlements outside the
+  // official runtime).
+  const originalReuse = resolveOriginalEnvelopeReuse(body);
+
   const rawMessages: any[] = Array.isArray(body.messages) ? body.messages : [];
   const messages: any[] = rawMessages;
   let systemText: string | undefined;
@@ -383,10 +390,12 @@ export async function executeAntigravity(
           const origId = tc.id || `call_${Date.now()}`;
           const emitId = uniquifier.next(origId);
 
-          // Thought signatures are server-provided (captured from real stream responses and
-          // cached per tool_call_id). Never replay fabricated/default signatures: parts
-          // without a real signature stay unsigned.
-          const cachedSig = getGeminiThoughtSignatureSync(origId, String(rawSessionId || sessionId), targetModel);
+          // Thought signatures come from the original intercepted request or from real
+          // stream responses (cached per tool_call_id). Never replay fabricated/default
+          // signatures: parts without a real signature stay unsigned.
+          const cachedSig =
+            originalReuse.thoughtSignatures[origId] ||
+            getGeminiThoughtSignatureSync(origId, String(rawSessionId || sessionId), targetModel);
 
           const part: any = {
             functionCall: {
@@ -495,34 +504,46 @@ export async function executeAntigravity(
   }
 
   const generationConfig: any = {};
-  if (!isG4) {
-    if (body.temperature != null) generationConfig.temperature = body.temperature;
-    if (body.top_p != null) generationConfig.topP = body.top_p;
-    if (body.top_k != null) generationConfig.topK = body.top_k;
-  }
-  if (body.max_tokens != null) {
-    generationConfig.maxOutputTokens = body.max_tokens;
+  if (originalReuse.generationConfig) {
+    // Reuse the intercepted generationConfig verbatim (after stripBlacklisted).
+    Object.assign(generationConfig, originalReuse.generationConfig);
+  } else {
+    if (!isG4) {
+      if (body.temperature != null) generationConfig.temperature = body.temperature;
+      if (body.top_p != null) generationConfig.topP = body.top_p;
+      if (body.top_k != null) generationConfig.topK = body.top_k;
+    }
+    if (body.max_tokens != null) {
+      generationConfig.maxOutputTokens = body.max_tokens;
+    }
   }
   stripBlacklisted(generationConfig);
 
-  const ideRequestId = buildIdeRequestId({
-    sessionId: String(sessionId),
-    model: upstreamModel,
-    contentCount: contents.length,
-    requestType: "agent",
-  });
+  const ideRequestId =
+    originalReuse.requestId ||
+    buildIdeRequestId({
+      sessionId: String(sessionId),
+      model: upstreamModel,
+      contentCount: contents.length,
+      requestType: "agent",
+    });
 
+  // project and model stay Mapigate-controlled (account orchestration + routing) and
+  // are never overridden from the original request material.
   const envelope = {
+    ...originalReuse.envelopeExtraFields,
     project: projectId,
     model: upstreamModel,
     userAgent: "antigravity",
     requestId: ideRequestId,
     request: {
+      ...originalReuse.requestExtraFields,
       contents,
       ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
       generationConfig,
       ...(tools ? { tools, toolConfig: { functionCallingConfig: { mode: "VALIDATED" } } } : {}),
-      sessionId,
+      ...(originalReuse.metadata ? { metadata: originalReuse.metadata } : {}),
+      sessionId: originalReuse.sessionId ?? sessionId,
     },
   };
 

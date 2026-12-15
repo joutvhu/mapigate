@@ -1,4 +1,13 @@
 import { decodeInlineText } from "./inlineData.js";
+import {
+  attachOriginalRequest,
+  type OriginalRequestCarrier,
+} from "../../../shared/types/originalRequest.js";
+import {
+  captureOriginalCloudCodeRequest,
+  deriveFunctionCallId,
+  type OriginalRequestHeaders,
+} from "./originalCapture.js";
 
 export interface GeminiFunctionCall {
   id?: string;
@@ -183,12 +192,18 @@ function parseToolArguments(raw: unknown): Record<string, unknown> {
 
 /**
  * Convert Gemini GenerateContent body to OpenAI Chat Completions body.
+ *
+ * The original Cloud Code PA envelope material is preserved on the returned body as
+ * `mapigateOriginalRequest` (see `src/shared/types/originalRequest.ts`): thought
+ * signatures are keyed by the same call id assigned to each tool call here, and the
+ * property survives the JSON hop to the local gateway by construction.
  */
 export function convertGeminiToOpenAI(
   geminiBody: GeminiRequestBody,
   model: string,
-  stream: boolean
-): OpenAIChatBody {
+  stream: boolean,
+  requestHeaders?: OriginalRequestHeaders
+): OpenAIChatBody & OriginalRequestCarrier {
   const src = resolveGeminiSource(geminiBody);
   const messages: OpenAIChatMessage[] = [];
 
@@ -215,7 +230,7 @@ export function convertGeminiToOpenAI(
       for (let partIdx = 0; partIdx < parts.length; partIdx++) {
         const fc = parts[partIdx]?.functionCall || (parts[partIdx] as any)?.function_call;
         if (!fc?.name) continue;
-        const callId = fc.id || `call_${turnIdx}_${partIdx}_${fc.name}`;
+        const callId = deriveFunctionCallId(fc, turnIdx, partIdx);
         const queue = pendingCallIdsByName.get(fc.name) || [];
         queue.push(callId);
         pendingCallIdsByName.set(fc.name, queue);
@@ -361,7 +376,10 @@ export function convertGeminiToOpenAI(
   if (cfg.topP != null) openaiBody.top_p = cfg.topP;
   if (cfg.stopSequences?.length) openaiBody.stop = cfg.stopSequences;
 
-  return openaiBody;
+  return attachOriginalRequest(
+    openaiBody,
+    captureOriginalCloudCodeRequest(geminiBody, requestHeaders)
+  );
 }
 
 export function mapFinishReason(reason?: string | null): string | undefined {

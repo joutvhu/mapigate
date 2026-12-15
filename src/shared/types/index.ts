@@ -269,4 +269,5 @@ export interface ScanModelsOptions {
 }
 
 export * from "./logging.js";
+export * from "./originalRequest.js";
 

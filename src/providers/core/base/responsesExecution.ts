@@ -13,6 +13,7 @@ import { getDefaultDataDir } from "../../../shared/constants/index.js";
 import { formatDoneLine, logger, LogSymbol } from "../../../shared/logger.js";
 import { sanitizeErrorMessage, sanitizeHeaders } from "../../../shared/utils/errorSanitizer.js";
 import { isZeroContentResponse } from "../../../core/adapters/helpers/zeroContentCheck.js";
+import { stripOriginalRequest } from "../../../shared/types/originalRequest.js";
 import { formatOpenAiResponseForClient } from "./customExecutionHelper.js";
 import { classifyResponsesError, type ClassifiedResponsesError } from "./responsesErrorClassifier.js";
 
@@ -242,7 +243,9 @@ export async function executeResponsesUpstream(
     return { ok: false, status: 500, error: "Response object is required" };
   }
 
-  const upstreamBody = provider.transformRequestBody(context);
+  // Non-opt-in providers must never receive the internal `mapigateOriginalRequest`
+  // material (see src/shared/types/originalRequest.ts).
+  const upstreamBody = stripOriginalRequest(provider.transformRequestBody(context));
   applyCacheControlPolicy(upstreamBody, provider.id, targetModel, "openai-responses");
 
   const upstreamUrl = provider.buildUrl(context);

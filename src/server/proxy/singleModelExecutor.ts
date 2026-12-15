@@ -26,6 +26,7 @@ import { applyCacheControlPolicy } from "../../core/caching/cacheControlPolicy.j
 import { normalizeToolsToOpenAi } from "../../core/adapters/helpers/toolSchemaNormalize.js";
 import { ensureFreshCredentials } from "../../core/usage/tokenHelper.js";
 import { QuotaService } from "../../core/usage/quotaService.js";
+import { stripOriginalRequest } from "../../shared/types/originalRequest.js";
 
 import fs from "node:fs";
 import path from "node:path";
@@ -399,7 +400,9 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
       return { ...customResult, error: cleanErrText, text: cleanErrText };
     }
 
-    let upstreamBody = provider.transformRequestBody(context);
+    // Non-opt-in providers must never receive the internal `mapigateOriginalRequest`
+    // material: a provider opts in by reading it inside transformRequestBody/execute.
+    let upstreamBody = stripOriginalRequest(provider.transformRequestBody(context));
     if (upstreamBody) {
       upstreamBody = cloneBodyForUpstream(upstreamBody);
       applyCacheControlPolicy(upstreamBody, provider.id, targetModel, targetFormat);
