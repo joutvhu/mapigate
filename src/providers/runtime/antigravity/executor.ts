@@ -88,6 +88,30 @@ function resolveAccountCredentials(context: ProviderRequestContext): Antigravity
   };
 }
 
+function getGoogleErrorCodes(errorText: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(errorText);
+    if (!parsed || typeof parsed !== "object") return [];
+    const wrapper = parsed as Record<string, unknown>;
+    const error = wrapper.error && typeof wrapper.error === "object"
+      ? wrapper.error as Record<string, unknown>
+      : wrapper;
+    const candidates: unknown[] = [error.status];
+    if (Array.isArray(error.details)) {
+      for (const detail of error.details) {
+        if (detail && typeof detail === "object") {
+          candidates.push((detail as Record<string, unknown>).reason);
+        }
+      }
+    }
+    return [...new Set(candidates.filter(
+      (code): code is string => typeof code === "string" && /^[A-Z][A-Z0-9_]{0,79}$/.test(code)
+    ))];
+  } catch {
+    return [];
+  }
+}
+
 export async function executeAntigravity(
   context: ProviderRequestContext,
   providerInstance: any
@@ -566,6 +590,7 @@ export async function executeAntigravity(
     return initialDispatch.errorResult!;
   }
   let upstreamRes = initialDispatch.response;
+  let authRetryAttempted = false;
 
   // 401 / 403 Auth Retry
   if (!upstreamRes.ok && (upstreamRes.status === 401 || upstreamRes.status === 403) && providerInstance.handleAuthRefresh) {
@@ -575,6 +600,7 @@ export async function executeAntigravity(
       if (refreshedCreds?.accessToken) {
         await upstreamRes.body?.cancel().catch(() => {});
         headers.Authorization = `Bearer ${refreshedCreds.accessToken}`;
+        authRetryAttempted = true;
         const authRetryDispatch = await dispatchFetch(envelope);
         if (authRetryDispatch.errorResult || !authRetryDispatch.response) {
           return authRetryDispatch.errorResult!;
@@ -586,6 +612,14 @@ export async function executeAntigravity(
 
   if (!upstreamRes.ok) {
     const errText = await upstreamRes.text().catch(() => "");
+    if (upstreamRes.status === 401 || upstreamRes.status === 403) {
+      const codes = getGoogleErrorCodes(errText);
+      const contextLabel = authRetryAttempted ? "after OAuth refresh" : "without OAuth retry";
+      logger.warn(
+        "ANTIGRAVITY",
+        `${accountLabel}: HTTP ${upstreamRes.status} ${contextLabel}${codes.length ? ` · ${codes.join(" / ")}` : " · no structured reason"}`
+      );
+    }
     if (isBare429PromptRejection(upstreamRes.status, errText)) {
       if (envelope.request.systemInstruction?.parts?.length) {
         logger.warn(

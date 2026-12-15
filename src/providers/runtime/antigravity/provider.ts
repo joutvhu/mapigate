@@ -86,7 +86,7 @@ export class AntigravityProvider extends BaseProvider {
         logger.line(
           context.reqTag || "AUTH",
           LogSymbol.KEY,
-          `Google OAuth token refreshed on 401 retry · ${this.id}/${context.targetModel}`
+          `Google OAuth token refreshed after ${status} · ${this.id}/${context.targetModel}`
         );
         const now = Date.now();
         const updatedJson = {

@@ -7,7 +7,7 @@ import { ProviderRepository } from "../../storage/repositories/providerRepo.js";
 import { PROVIDER_REGISTRY, getRegistryProvider } from "../../shared/constants/providerRegistry.js";
 import { logger, LogSymbol } from "../../shared/logger.js";
 import { normalizeModelCompareKey } from "../../shared/utils/modelUtils.js";
-import { outputCapMemory, proposeRequestCorrection } from "../../core/resilience/index.js";
+import { cooldownManager, outputCapMemory, proposeRequestCorrection } from "../../core/resilience/index.js";
 
 export function tryFailover(
   providerId: string,
@@ -28,13 +28,15 @@ export function tryFailover(
     targetTag,
     prefixHash,
     sessionId,
+    preview: true,
   });
   if (next) {
     const suffix = isCustom ? " in custom provider" : "";
+    const cooldown = cooldownManager.isAccountInCooldown(account.id) ? ` (cooldown: ${cooldownMs}ms)` : "";
     logger.line(
       reqTag,
       LogSymbol.FAILOVER,
-      `Account '${account.name || account.id}' hit ${status} (rate-limit/quota)${suffix} · failing over to '${next.name || next.id}' (cooldown: ${cooldownMs}ms)`
+      `Account '${account.name || account.id}' hit ${status}${suffix} · trying another account${cooldown}`
     );
     return true;
   }

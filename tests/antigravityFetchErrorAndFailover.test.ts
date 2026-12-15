@@ -9,7 +9,8 @@ import { handleFallbackChat } from "../src/providers/composite/combo/fallbackStr
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
 import { SettingsRepository } from "../src/storage/repositories/settingsRepo.js";
 import { LoadBalancer } from "../src/core/router/loadBalancer.js";
-import { getProviderCircuitBreaker } from "../src/core/resilience/index.js";
+import { QuotaService } from "../src/core/usage/quotaService.js";
+import { cooldownManager, getProviderCircuitBreaker, modelLockoutManager } from "../src/core/resilience/index.js";
 import { getDatabase } from "../src/storage/database.js";
 
 function createMockRes() {
@@ -173,6 +174,51 @@ describe("Antigravity fetch error handling and tag-scoped failover", () => {
     }
   });
 
+  it("reports safe Google error codes when an auth retry is still rejected", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalWarn = console.warn;
+    const logs: string[] = [];
+    const statuses: number[] = [];
+    const requests: string[] = [];
+    console.warn = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
+    globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+      requests.push(String((init.headers as Record<string, string>).Authorization));
+      return new Response(JSON.stringify({
+        error: {
+          code: 403, status: "PERMISSION_DENIED", message: "secret-do-not-log",
+          details: [{ reason: "SERVICE_DISABLED", domain: "googleapis.com", metadata: { token: "secret-do-not-log" } }],
+        },
+      }), { status: 403, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      const { res } = createMockRes();
+      const context: any = {
+        req: { headers: {} }, res,
+        body: { model: "gemini-4-hydrogen-tiered-xhigh", messages: [{ role: "user", content: "hi" }], stream: false },
+        account: { id: "test-safe-403", name: "test-safe-403", rawApiKey: "old-token", providerSpecificData: { projectId: "test-project" } },
+        targetModel: "gemini-4-hydrogen-tiered-xhigh", clientFormat: "openai", requestId: "test-safe-403", startTime: Date.now(),
+      };
+      const result = await executeAntigravity(context, {
+        handleAuthRefresh: async (_context: unknown, status: number) => {
+          statuses.push(status);
+          context.account.rawApiKey = "new-token";
+          return true;
+        },
+      });
+      assert.equal(result.status, 403);
+      assert.deepEqual(statuses, [403]);
+      assert.deepEqual(requests, ["Bearer old-token", "Bearer new-token"]);
+      const output = logs.join(" ");
+      assert.match(output, /PERMISSION_DENIED/);
+      assert.match(output, /SERVICE_DISABLED/);
+      assert.doesNotMatch(output, /secret-do-not-log|old-token|new-token/);
+    } finally {
+      console.warn = originalWarn;
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("executeAntigravity falls back to global EndpointSettings proxyUrl when provider proxyUrl is empty", async () => {
     const prevSettings = SettingsRepository.getEndpointSettings();
     SettingsRepository.setEndpointSettings({ proxyUrl: "http://127.0.0.1:1" });
@@ -217,6 +263,132 @@ describe("Antigravity fetch error handling and tag-scoped failover", () => {
       );
     } finally {
       SettingsRepository.setEndpointSettings({ proxyUrl: prevSettings.proxyUrl });
+    }
+  });
+
+  it("distinguishes terminal accounts from exhausted quota when no account is available", async () => {
+    const previous = ProviderRepository.getProviderById("antigravity");
+    ProviderRepository.ensureProviderExists("antigravity");
+    const existing = ProviderRepository.getProviderById("antigravity")!;
+    const ts = Date.now();
+    const tag = `terminal-${ts}`;
+    const id = `ag-terminal-${ts}`;
+    const model = "gemini-4-hydrogen-tiered-xhigh";
+
+    try {
+      ProviderRepository.saveProvider({ ...existing, isActive: true, strategy: "smart-quota" });
+      ProviderRepository.addAccount({
+        id, providerId: "antigravity", name: id, rawApiKey: "test-token",
+        isActive: true, providerSpecificData: { tag, projectId: "test-project" },
+      });
+      ProviderRepository.updateCachedQuota(id, JSON.stringify({
+        accountId: id, providerId: "antigravity",
+        quotas: [{ label: "Gemini (Weekly)", remainingPercentage: 100, resetAt: null }],
+      }), ts);
+      LoadBalancer.reset();
+      modelLockoutManager.reset();
+      getProviderCircuitBreaker("antigravity").reset();
+      cooldownManager.markTerminal(id, "synthetic revoked credentials");
+
+      const { res } = createMockRes();
+      const result = await executeSingleModel({
+        req: { headers: {}, path: "/v1/chat/completions", method: "POST" } as unknown as Request,
+        res, body: { model, messages: [{ role: "user", content: "hi" }], stream: false },
+        modelStr: `antigravity[${tag}]/${model}`, clientFormat: "openai", prefixHash: null,
+        requestId: `test-ag-terminal-${ts}`, startTime: ts, clientTool: "generic",
+        rawModel: `antigravity[${tag}]/${model}`,
+        rtkStats: { originalTokens: 0, compressedTokens: 0, tokensSaved: 0 },
+      });
+      assert.equal(result.status, 503);
+      assert.match(String(result.error), /terminal: 1/);
+      assert.match(String(result.error), /quota exhausted: 0/);
+
+      cooldownManager.clearAccount(id);
+      modelLockoutManager.lockModel("antigravity", id, model);
+      const locked = await executeSingleModel({
+        req: { headers: {}, path: "/v1/chat/completions", method: "POST" } as unknown as Request,
+        res: createMockRes().res, body: { model, messages: [{ role: "user", content: "hi" }], stream: false },
+        modelStr: `antigravity[${tag}]/${model}`, clientFormat: "openai", prefixHash: null,
+        requestId: `test-ag-locked-${ts}`, startTime: ts, clientTool: "generic",
+        rawModel: `antigravity[${tag}]/${model}`,
+        rtkStats: { originalTokens: 0, compressedTokens: 0, tokensSaved: 0 },
+      });
+      assert.equal(locked.status, 503);
+      assert.match(String(locked.error), /model locked: 1/);
+      assert.match(String(locked.error), /quota exhausted: 0/);
+    } finally {
+      LoadBalancer.reset();
+      modelLockoutManager.reset();
+      getProviderCircuitBreaker("antigravity").reset();
+      ProviderRepository.deleteAccount(id);
+      if (previous) ProviderRepository.saveProvider(previous);
+      else ProviderRepository.deleteProvider("antigravity");
+    }
+  });
+
+  it("dispatches the sleeping account selected after an Antigravity 429", async () => {
+    const previous = ProviderRepository.getProviderById("antigravity");
+    ProviderRepository.ensureProviderExists("antigravity");
+    const existing = ProviderRepository.getProviderById("antigravity")!;
+    const ts = Date.now();
+    const tag = `wake-${ts}`;
+    const ids = [0, 1, 2].map((index) => `ag-wake-${index}-${ts}`);
+    const tokens = [0, 1, 2].map((index) => `wake-token-${index}`);
+    const fetchBefore = globalThis.fetch;
+    const quotaService = QuotaService.getInstance();
+    const quotaFetchBefore = quotaService.fetchQuotaForAccount;
+    const seen: string[] = [];
+
+    try {
+      ProviderRepository.saveProvider({ ...existing, isActive: true, strategy: "smart-quota" });
+      ids.forEach((id, index) => {
+        ProviderRepository.addAccount({
+          id, providerId: "antigravity", name: id, rawApiKey: tokens[index],
+          isActive: true, sortOrder: index, providerSpecificData: { tag, projectId: "test-project" },
+        });
+        const weekly = index === 0 ? 90 : index === 1 ? 100 : 80;
+        const resetAt = index === 0 ? ts + 3600_000 : index === 1 ? null : ts + 5 * 86400_000;
+        ProviderRepository.updateCachedQuota(id, JSON.stringify({
+          accountId: id, providerId: "antigravity",
+          quotas: [{ label: "Gemini (Weekly)", remainingPercentage: weekly, resetAt }],
+        }), ts);
+      });
+      LoadBalancer.reset();
+      getProviderCircuitBreaker("antigravity").reset();
+      quotaService.fetchQuotaForAccount = (async () => ({
+        accountId: ids[0], providerId: "antigravity", accountName: ids[0],
+        plan: "Test", isActive: true, quotas: [], lastFetchedAt: Date.now(),
+      })) as typeof quotaService.fetchQuotaForAccount;
+      globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+        const auth = String((init.headers as Record<string, string>).Authorization);
+        seen.push(auth);
+        if (auth === `Bearer ${tokens[0]}`) {
+          return new Response(JSON.stringify({ error: { status: "RESOURCE_EXHAUSTED", details: [{ retryDelay: "45s" }] } }), { status: 429 });
+        }
+        return new Response(JSON.stringify({
+          response: { candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }] },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }) as typeof fetch;
+
+      const { res } = createMockRes();
+      const result = await executeSingleModel({
+        req: { headers: {}, path: "/v1/chat/completions", method: "POST" } as unknown as Request,
+        res, body: { model: "gemini-4-hydrogen-tiered-xhigh", messages: [{ role: "user", content: "hi" }], stream: false },
+        modelStr: `antigravity[${tag}]/gemini-4-hydrogen-tiered-xhigh`, clientFormat: "openai",
+        requestId: `test-ag-wake-${ts}`, startTime: ts, clientTool: "generic",
+        rawModel: `antigravity[${tag}]/gemini-4-hydrogen-tiered-xhigh`, prefixHash: null,
+        rtkStats: { originalTokens: 0, compressedTokens: 0, tokensSaved: 0 },
+      });
+      assert.equal(result.ok, true);
+      assert.deepEqual(seen, [`Bearer ${tokens[0]}`, `Bearer ${tokens[1]}`]);
+    } finally {
+      globalThis.fetch = fetchBefore;
+      quotaService.fetchQuotaForAccount = quotaFetchBefore;
+      LoadBalancer.reset();
+      getProviderCircuitBreaker("antigravity").reset();
+      for (const id of ids) ProviderRepository.deleteAccount(id);
+      if (previous) ProviderRepository.saveProvider(previous);
+      else ProviderRepository.deleteProvider("antigravity");
     }
   });
 

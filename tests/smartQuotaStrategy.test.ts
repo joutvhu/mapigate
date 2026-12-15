@@ -10,10 +10,11 @@ import {
 import { findAntigravityModelBucket } from "../src/providers/runtime/antigravity/quotaRouting.js";
 import { getBucketRemaining } from "../src/core/router/quotaEvaluation.js";
 import { QuotaService } from "../src/core/usage/quotaService.js";
-import { extractSessionId } from "../src/server/proxy/executorHelpers.js";
+import { extractSessionId, tryFailover } from "../src/server/proxy/executorHelpers.js";
 import { LoadBalancer } from "../src/core/router/loadBalancer.js";
 import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
 import { AccountModelRepository } from "../src/storage/repositories/accountModelRepo.js";
+import { cooldownManager, modelLockoutManager } from "../src/core/resilience/index.js";
 import type { ProviderAccount } from "../src/shared/types/index.js";
 
 function makeAccount(
@@ -961,6 +962,102 @@ test("LoadBalancer - Smart Quota tries all remaining healthy accounts in tag on 
       ProviderRepository.deleteProvider(providerId);
     }
     LoadBalancer.reset();
+  }
+});
+
+test("LoadBalancer - failover probe must not consume a sleeping account before dispatch", () => {
+  LoadBalancer.reset();
+  const now = Date.now();
+  const providerId = "antigravity";
+  const provider = ProviderRepository.getProviderById(providerId);
+  ProviderRepository.ensureProviderExists(providerId);
+  const configured = ProviderRepository.getProviderById(providerId)!;
+  const tag = `probe-${now}`;
+  const current = `probe-current-${now}`;
+  const sleeping = `probe-sleeping-${now}`;
+  const active = `probe-active-${now}`;
+
+  try {
+    ProviderRepository.saveProvider({ ...configured, strategy: "smart-quota" });
+    for (const [id, sortOrder] of [[current, 0], [sleeping, 1], [active, 2]] as const) {
+      ProviderRepository.addAccount({
+        id, providerId, name: id, rawApiKey: `token-${id}`, isActive: true,
+        sortOrder, providerSpecificData: { tag },
+      });
+    }
+    const update = (id: string, percent: number, resetAt: number | null) => {
+      ProviderRepository.updateCachedQuota(id, JSON.stringify({
+        accountId: id, providerId,
+        quotas: [{ label: "Gemini (Weekly)", remainingPercentage: percent, resetAt }],
+      }), now);
+    };
+    update(current, 50, now + 4 * 86400_000);
+    update(sleeping, 100, null);
+    update(active, 80, now + 5 * 86400_000);
+
+    const attempted = new Set([current]);
+    assert.equal(tryFailover(
+      providerId, { id: current, name: current }, 429, 60_000, attempted,
+      "gemini-4-hydrogen-tiered-xhigh", "TEST", true, undefined, undefined, tag
+    ), true);
+
+    assert.equal(
+      SmartQuotaSelector.isLocallyWoken(sleeping, now, providerId, "gemini-4-hydrogen-tiered-xhigh"),
+      false,
+      "Checking for a backup must not mark an account as used before upstream dispatch"
+    );
+    assert.equal(LoadBalancer.pickAccount(providerId, {
+      targetTag: tag, targetModel: "gemini-4-hydrogen-tiered-xhigh", excludeAccountIds: attempted,
+    })?.id, sleeping);
+  } finally {
+    LoadBalancer.reset();
+    for (const id of [current, sleeping, active]) ProviderRepository.deleteAccount(id);
+    if (provider) ProviderRepository.saveProvider(provider);
+    else ProviderRepository.deleteProvider(providerId);
+  }
+});
+
+test("LoadBalancer - blocked accounts do not hide non-exhausted accounts in the same tag", () => {
+  LoadBalancer.reset();
+  modelLockoutManager.reset();
+  const now = Date.now();
+  const providerId = "antigravity";
+  const previous = ProviderRepository.getProviderById(providerId);
+  ProviderRepository.ensureProviderExists(providerId);
+  const configured = ProviderRepository.getProviderById(providerId)!;
+  const tag = `available-${now}`;
+  const ids = ["terminal", "cooldown", "locked", "exhausted", "available", "other-tag"]
+    .map((suffix) => `acc-${suffix}-${now}`);
+  const targetModel = "gemini-4-hydrogen-tiered-xhigh";
+
+  try {
+    ProviderRepository.saveProvider({ ...configured, strategy: "smart-quota" });
+    ids.forEach((id, index) => {
+      ProviderRepository.addAccount({
+        id, providerId, name: id, rawApiKey: `token-${id}`, isActive: true,
+        sortOrder: index, providerSpecificData: { tag: index === 5 ? `${tag}-other` : tag },
+      });
+      ProviderRepository.updateCachedQuota(id, JSON.stringify({
+        accountId: id, providerId,
+        quotas: [{ label: "Gemini (Weekly)", remainingPercentage: index === 3 ? 0 : 100, resetAt: null }],
+      }), now);
+    });
+    cooldownManager.markTerminal(ids[0], "synthetic");
+    cooldownManager.markRateLimited(ids[1], 60_000, providerId);
+    modelLockoutManager.lockModel(providerId, ids[2], targetModel);
+    const options = { targetTag: tag, targetModel, excludeAccountIds: new Set<string>(), now };
+    assert.equal(LoadBalancer.pickAccount(providerId, options)?.id, ids[4]);
+
+    options.excludeAccountIds.add(ids[4]);
+    assert.equal(LoadBalancer.pickAccount(providerId, options), undefined);
+    cooldownManager.clearAccount(ids[1]);
+    assert.equal(LoadBalancer.pickAccount(providerId, options)?.id, ids[1]);
+  } finally {
+    LoadBalancer.reset();
+    modelLockoutManager.reset();
+    for (const id of ids) ProviderRepository.deleteAccount(id);
+    if (previous) ProviderRepository.saveProvider(previous);
+    else ProviderRepository.deleteProvider(providerId);
   }
 });
 

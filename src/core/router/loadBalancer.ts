@@ -28,6 +28,7 @@ export interface PickAccountOptions {
   targetTag?: string;
   sessionId?: string;
   now?: number;
+  preview?: boolean;
 }
 
 const SESSION_STICKINESS_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -99,6 +100,7 @@ export class LoadBalancer {
     let prefixHash: string | undefined;
     let sessionId: string | undefined;
     let optionsNow: number | undefined;
+    let preview = false;
 
     if (excludeOrOptions) {
       if (excludeOrOptions instanceof Set || Array.isArray(excludeOrOptions)) {
@@ -116,6 +118,7 @@ export class LoadBalancer {
         prefixHash = excludeOrOptions.prefixHash;
         sessionId = excludeOrOptions.sessionId;
         optionsNow = excludeOrOptions.now;
+        preview = Boolean(excludeOrOptions.preview);
       }
     }
     const now = optionsNow ?? Date.now();
@@ -170,13 +173,12 @@ export class LoadBalancer {
       return undefined;
     }
 
-    const nonTerminalEligible = eligibleAccounts.filter((acc) => !cooldownManager.isTerminal(acc.id));
-    let pool =
-      available.length > 0
-        ? available
-        : nonTerminalEligible.length > 0
-        ? nonTerminalEligible
-        : eligibleAccounts;
+    const nonTerminalEligible = eligibleAccounts.filter((acc) =>
+      !cooldownManager.isTerminal(acc.id) &&
+      (!targetModel || !modelLockoutManager.isModelLocked(providerId, acc.id, targetModel))
+    );
+    let pool = available.length > 0 ? available : nonTerminalEligible;
+    if (pool.length === 0) return undefined;
 
     // Exclude quota-exhausted accounts before capability filtering so exhausted accounts
     // with auto-learned/stale model entries never eclipse healthy accounts in the same tag.
@@ -204,6 +206,8 @@ export class LoadBalancer {
         pool = preferred;
       }
     }
+
+    if (preview) return pool[0];
 
     // Session / Prompt-Cache Stickiness:
     // - Standard strategies (round-robin, sequential, fill-first) hold sessionId affinity for 1h.

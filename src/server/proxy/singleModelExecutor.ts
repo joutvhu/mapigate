@@ -1,9 +1,11 @@
 import type { ModelCallResult, ExecuteSingleModelOptions, ProviderRequestContext } from "./types.js";
 import type { SingleModelHandler } from "../../providers/core/types.js";
 import { LoadBalancer } from "../../core/router/loadBalancer.js";
+import { SmartQuotaSelector } from "../../core/router/smartQuotaSelector.js";
 import {
   getProviderCircuitBreaker,
   cooldownManager,
+  modelLockoutManager,
   recordResilienceSuccess,
   recordResilienceFailure,
   outputCapMemory,
@@ -229,16 +231,29 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
       const accLabel =
         matchingConfigured.length > 0
           ? targetTag
-            ? `All active accounts matching tag '[${targetTag}]' for provider '${providerConfig.name}' have exhausted quota or are in cooldown`
-            : `All active accounts for provider '${providerConfig.name}' have exhausted quota or are in cooldown`
+            ? `No eligible active account matching tag '[${targetTag}]' for provider '${providerConfig.name}'`
+            : `No eligible active account for provider '${providerConfig.name}'`
           : targetTag
           ? `No active account matching tag '[${targetTag}]' found for provider '${providerConfig.name}'`
           : `No active API key account found for provider '${providerConfig.name}'`;
-      logger.errorLine(reqTag, LogSymbol.ERROR, accLabel);
+      const strategy = providerConfig.strategy || "round-robin";
+      const quotaAware = strategy === "smart-quota" || strategy === "earliest-reset" || strategy === "sequential";
+      const reasons = { terminal: 0, cooldown: 0, modelLocked: 0, quotaExhausted: 0, other: 0 };
+      for (const candidate of matchingConfigured) {
+        if (cooldownManager.isTerminal(candidate.id)) reasons.terminal++;
+        else if (cooldownManager.isAccountInCooldown(candidate.id)) reasons.cooldown++;
+        else if (targetModel && modelLockoutManager.isModelLocked(targetProviderId, candidate.id, targetModel)) reasons.modelLocked++;
+        else if (quotaAware && SmartQuotaSelector.inspectAccountQuota(candidate, targetProviderId, targetModel).isExhausted) reasons.quotaExhausted++;
+        else reasons.other++;
+      }
+      const detail = matchingConfigured.length > 0
+        ? ` (terminal: ${reasons.terminal}, cooldown: ${reasons.cooldown}, model locked: ${reasons.modelLocked}, quota exhausted: ${reasons.quotaExhausted}, other: ${reasons.other})`
+        : "";
+      logger.errorLine(reqTag, LogSymbol.ERROR, `${accLabel}${detail}`);
       return {
         ok: false,
         status: 503,
-        error: `${accLabel}.`,
+        error: `${accLabel}${detail}.`,
       };
     }
 
