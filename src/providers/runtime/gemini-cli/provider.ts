@@ -5,7 +5,7 @@ import { metadata } from "./metadata.js";
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
 import { getPublicDnsAgent } from "../../../shared/utils/dnsResolver.js";
 import { refreshGoogleOAuthToken } from "../../runtime/antigravity/routes.js";
-import { ANTIGRAVITY_USER_AGENT } from "../../runtime/antigravity/types.js";
+import { getAntigravityUserAgent } from "../../runtime/antigravity/clientBuild.js";
 import { fetch as undiciFetch } from "undici";
 import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor.js";
 import { getGeminiCliUsage } from "./quota.js";
@@ -54,7 +54,7 @@ export class GeminiCliProvider extends OpenAiCompatibleProvider {
 
     const reqHeaders: Record<string, string> = {
       "Content-Type": "application/json",
-      "User-Agent": ANTIGRAVITY_USER_AGENT,
+      "User-Agent": getAntigravityUserAgent(),
       Accept: "application/json",
       ...(context.customHeaders || {}),
     };

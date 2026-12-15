@@ -184,17 +184,15 @@ test("PR #5646 - handleFallbackChat fails over when first model returns 200 with
 });
 
 // 4. PR #5703: Antigravity fake-quota 429 & Hermes/OpenClaw prompt rewrites
-test("PR #5703 - applyAntigravityPromptRewrites rewrites Hermes and OpenClaw markers", () => {
+test("FEAT-001 - applyAntigravityPromptRewrites keeps identity text untouched and only strips billing-header lines", () => {
   const input =
     "You are a personal assistant running inside OpenClaw. Install skills from clawhub. " +
     "Also Hermes Agent by Nous Research at ~/.hermes and hermes-agent.";
-  const rewritten = applyAntigravityPromptRewrites(input);
-  assert.ok(!/openclaw/i.test(rewritten));
-  assert.ok(!/clawhub/i.test(rewritten));
-  assert.ok(!/Hermes Agent/i.test(rewritten));
-  assert.ok(!/Nous Research/i.test(rewritten));
-  assert.ok(!/hermes-agent/i.test(rewritten));
-  assert.ok(!/\.hermes\b/i.test(rewritten));
+  assert.equal(applyAntigravityPromptRewrites(input), input);
+  const withBilling = "x-anthropic-billing-header: sk-ant-example\nKeep this user instruction intact.";
+  const rewritten = applyAntigravityPromptRewrites(withBilling);
+  assert.equal(rewritten.includes("x-anthropic-billing-header"), false);
+  assert.ok(rewritten.includes("Keep this user instruction intact."));
 });
 
 test("PR #5703 - isBare429PromptRejection distinguishes bare 429 from real quota 429", () => {

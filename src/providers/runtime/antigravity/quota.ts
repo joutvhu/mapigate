@@ -2,14 +2,13 @@ import type { RawProviderQuotaResult, RawQuotaBucket } from "../../../core/usage
 import { parseResetTime } from "../../../core/usage/utils.js";
 import { fetchWithDnsBypass } from "../../../shared/utils/dnsResolver.js";
 import {
-  ANTIGRAVITY_IDE_VERSION,
-  ANTIGRAVITY_USER_AGENT,
   ANTIGRAVITY_LOAD_PROJECT_URL,
   ANTIGRAVITY_QUOTA_MODELS_URL,
   CLIENT_METADATA,
   IMPORTANT_MODELS,
 } from "./types.js";
 import { fetchAntigravityWeeklyQuota } from "./weekly.js";
+import { getAntigravityUserAgent } from "./clientBuild.js";
 
 export * from "./types.js";
 export * from "./weekly.js";
@@ -23,7 +22,7 @@ export async function getAntigravitySubscriptionInfo(
       method: "POST",
       headers: {
         Authorization: `Bearer ${accessToken}`,
-        "User-Agent": ANTIGRAVITY_USER_AGENT,
+        "User-Agent": getAntigravityUserAgent(),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ metadata: CLIENT_METADATA, mode: 1 }),
@@ -82,7 +81,7 @@ export async function getAntigravityUsage(
           method: "POST",
           headers: {
             Authorization: `Bearer ${accessToken}`,
-            "User-Agent": ANTIGRAVITY_USER_AGENT,
+            "User-Agent": getAntigravityUserAgent(),
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ ...(projectId ? { project: projectId } : {}) }),

@@ -21,7 +21,7 @@ import {
 } from "../../../core/thinking/effortResolver.js";
 import { loadCodeAssist, refreshGoogleOAuthToken } from "./routes.js";
 import { models } from "./models.js";
-import { ANTIGRAVITY_USER_AGENT } from "./types.js";
+import { getAntigravityUserAgent } from "./clientBuild.js";
 import {
   cleanJSONSchemaForAntigravity,
   normalizeGeminiContents,
@@ -30,7 +30,6 @@ import {
   convertOpenAIContentToParts,
   tryParseJSON,
   mapFinishReason,
-  getDefaultThinkingSignature,
   createToolCallIdUniquifier,
   toNumericSessionId,
   resolveSessionId,
@@ -238,7 +237,20 @@ export async function executeAntigravity(
     } catch {}
   }
   if (!projectId) {
-    projectId = "cloudaicompanion-default";
+    // Project id SSOT: cloudaicompanionProject.id from loadCodeAssist only — never fabricate one.
+    // 503 keeps the per-account failover loop trying other pool accounts and surfaces a clear
+    // recovery message when none can serve.
+    logger.errorLine(
+      reqTag,
+      LogSymbol.ERROR,
+      `Antigravity account '${accountLabel}' has no cloudaicompanionProject id (loadCodeAssist returned none)`
+    );
+    return {
+      ok: false,
+      status: 503,
+      error: `Antigravity account '${accountLabel}' has no cloudaicompanionProject id (loadCodeAssist returned none). Reconnect the account (mapigate connect / Settings) to onboard a project.`,
+      accountName: accountLabel,
+    };
   }
 
   // 2. Resolve Target Model and Thinking Override
@@ -363,7 +375,6 @@ export async function executeAntigravity(
 
       if (hasToolCalls) {
         const toolCallIds: Array<{ origId: string; emitId: string; name: string }> = [];
-        let firstFunctionCallSeen = false;
 
         for (const tc of m.tool_calls) {
           if (tc.type !== "function" || !tc.function) continue;
@@ -372,10 +383,10 @@ export async function executeAntigravity(
           const origId = tc.id || `call_${Date.now()}`;
           const emitId = uniquifier.next(origId);
 
+          // Thought signatures are server-provided (captured from real stream responses and
+          // cached per tool_call_id). Never replay fabricated/default signatures: parts
+          // without a real signature stay unsigned.
           const cachedSig = getGeminiThoughtSignatureSync(origId, String(rawSessionId || sessionId), targetModel);
-          const fallbackSig = getDefaultThinkingSignature(targetModel || upstreamModel);
-          const callSig = cachedSig || (!firstFunctionCallSeen ? fallbackSig : undefined);
-          firstFunctionCallSeen = true;
 
           const part: any = {
             functionCall: {
@@ -384,8 +395,8 @@ export async function executeAntigravity(
               args,
             },
           };
-          if (callSig) {
-            part.thoughtSignature = callSig;
+          if (cachedSig) {
+            part.thoughtSignature = cachedSig;
           }
           parts.push(part);
           toolCallIds.push({ origId, emitId, name: tc.function.name });
@@ -508,7 +519,7 @@ export async function executeAntigravity(
     requestId: ideRequestId,
     request: {
       contents,
-      ...(systemText ? { systemInstruction: { role: "user", parts: [{ text: systemText }] } } : {}),
+      ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
       generationConfig,
       ...(tools ? { tools, toolConfig: { functionCallingConfig: { mode: "VALIDATED" } } } : {}),
       sessionId,
@@ -522,7 +533,7 @@ export async function executeAntigravity(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${creds.accessToken}`,
-    "User-Agent": ANTIGRAVITY_USER_AGENT,
+    "User-Agent": getAntigravityUserAgent(),
     Accept: isStreaming ? "text/event-stream" : "application/json",
   };
 

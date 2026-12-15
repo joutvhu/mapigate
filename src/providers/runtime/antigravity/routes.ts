@@ -13,7 +13,8 @@ import type {
   OAuthRefreshTokenResult,
 } from "../../core/oauthTypes.js";
 import { resolvePublicCred } from "../../../shared/utils/publicCreds.js";
-import { ANTIGRAVITY_USER_AGENT, getPlatformEnum } from "./types.js";
+import { getPlatformEnum } from "./types.js";
+import { getAntigravityUserAgent } from "./clientBuild.js";
 
 export const ANTIGRAVITY_CLIENT_ID = resolvePublicCred("antigravity_client_id");
 export const ANTIGRAVITY_CLIENT_SECRET = resolvePublicCred("antigravity_client_secret");
@@ -63,7 +64,7 @@ export async function loadCodeAssist(accessToken: string): Promise<{ projectId: 
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
-        "User-Agent": ANTIGRAVITY_USER_AGENT,
+        "User-Agent": getAntigravityUserAgent(),
       },
       body: JSON.stringify({ metadata: { ideType: 9, platform: getPlatformEnum(), pluginType: 2 } }),
     });
@@ -87,7 +88,7 @@ export function onboardUser(accessToken: string, tierId: string): void {
   const headers = {
     Authorization: `Bearer ${accessToken}`,
     "Content-Type": "application/json",
-    "User-Agent": ANTIGRAVITY_USER_AGENT,
+    "User-Agent": getAntigravityUserAgent(),
   };
   (async () => {
     for (let i = 0; i < 10; i++) {

@@ -231,7 +231,7 @@ test("Anthropic translators strip multi-element billing headers, preserve cache_
   assert.equal(toolRoleMsg.content[0].is_error, true);
 });
 
-test("Antigravity schema strips ~optional and Hermes fake-429 prompt lines", () => {
+test("Antigravity schema strips ~optional and prompt rewrites keep identity text untouched", () => {
   const cleaned = cleanJSONSchemaForAntigravity({
     type: "object",
     properties: {
@@ -248,10 +248,13 @@ test("Antigravity schema strips ~optional and Hermes fake-429 prompt lines", () 
     "Keep this user instruction intact.",
   ].join("\n");
   const rewritten = applyAntigravityPromptRewrites(prompt);
-  assert.ok(rewritten.includes("You are an AI assistant."));
+  assert.equal(rewritten, prompt, "identity/branding text must pass through untouched");
   assert.ok(rewritten.includes("Keep this user instruction intact."));
-  assert.equal(rewritten.includes("End Hermes runtime environment"), false);
-  assert.equal(rewritten.includes("Google model operational directives"), false);
+
+  const withBilling = "x-anthropic-billing-header: sk-ant-example\nKeep this user instruction intact.";
+  const stripped = applyAntigravityPromptRewrites(withBilling);
+  assert.equal(stripped.includes("x-anthropic-billing-header"), false);
+  assert.ok(stripped.includes("Keep this user instruction intact."));
 });
 
 test("NVIDIA model-scoped degraded lockout and request field stripping", () => {

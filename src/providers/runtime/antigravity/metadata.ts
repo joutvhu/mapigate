@@ -1,6 +1,6 @@
 import type { ProviderRegistryItem } from "../../core/types.js";
 import { models } from "./models.js";
-import { ANTIGRAVITY_USER_AGENT } from "./types.js";
+import { getAntigravityUserAgent } from "./clientBuild.js";
 
 export const metadata: ProviderRegistryItem = {
   quotaOrder: [
@@ -29,7 +29,9 @@ export const metadata: ProviderRegistryItem = {
   "validateUrl": "",
   "format": "antigravity",
   "defaultHeaders": {
-    "User-Agent": ANTIGRAVITY_USER_AGENT
+    get "User-Agent"() {
+      return getAntigravityUserAgent();
+    }
   },
   "thinkingMode": "auto",
   "thinkingOptions": [
@@ -55,7 +57,9 @@ export const metadata: ProviderRegistryItem = {
     "apiVersion": "v1internal",
     "loadCodeAssistEndpoint": "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
     "onboardUserEndpoint": "https://cloudcode-pa.googleapis.com/v1internal:onboardUser",
-    "loadCodeAssistUserAgent": ANTIGRAVITY_USER_AGENT,
+    get loadCodeAssistUserAgent() {
+      return getAntigravityUserAgent();
+    },
     "refreshLeadMs": 300000
   },
   models

@@ -21,8 +21,8 @@ import {
   _clearWeeklyCache,
   CLIENT_METADATA,
   ANTIGRAVITY_LOAD_PROJECT_URL,
-  ANTIGRAVITY_USER_AGENT,
-  ANTIGRAVITY_IDE_VERSION,
+  getAntigravityUserAgent,
+  getAntigravityClientBuild,
 } from "../src/core/usage/handlers/antigravity.js";
 import { getGitHubUsage, formatGitHubQuotaSnapshot } from "../src/core/usage/handlers/github.js";
 import { getGeminiUsage, normalizeCloudCodeProjectId } from "../src/core/usage/handlers/gemini.js";

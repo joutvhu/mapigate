@@ -15,15 +15,14 @@ import {
   getAntigravityWakeUpScopeKey,
   isAllowedAntigravityQuotaEntry,
 } from "./quotaRouting.js";
-import { refreshGoogleOAuthToken } from "./routes.js";
+import { refreshGoogleOAuthToken, loadCodeAssist } from "./routes.js";
 import { executeAntigravity } from "./executor.js";
 import { ProviderRepository } from "../../../storage/repositories/providerRepo.js";
 import { logger, LogSymbol } from "../../../shared/logger.js";
-import { getPublicDnsAgent } from "../../../shared/utils/dnsResolver.js";
-import { fetch as undiciFetch } from "undici";
+import { fetchWithDnsBypass } from "../../../shared/utils/dnsResolver.js";
 import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor.js";
 import { metadata } from "./metadata.js";
-import { ANTIGRAVITY_USER_AGENT } from "./types.js";
+import { getAntigravityUserAgent } from "./clientBuild.js";
 
 export class AntigravityProvider extends BaseProvider {
   public readonly id = "antigravity";
@@ -130,7 +129,28 @@ export class AntigravityProvider extends BaseProvider {
     }
 
     const timeoutMs = context.timeoutMs || 6000;
-    const projectId = psd.projectId || "aicode-consumers";
+
+    // Project id SSOT: cloudaicompanionProject.id from loadCodeAssist only — never fabricate one.
+    let projectId = typeof psd.projectId === "string" ? psd.projectId.trim() : "";
+    if (!projectId) {
+      const assist = await loadCodeAssist(token).catch(() => null);
+      projectId = assist?.projectId?.trim() || "";
+      if (projectId && account?.id) {
+        ProviderRepository.updateAccount(account.id, {
+          providerSpecificData: {
+            ...psd,
+            projectId,
+            ...(assist?.tierId ? { tierId: assist.tierId } : {}),
+          },
+        });
+      }
+    }
+    if (!projectId) {
+      return {
+        success: false,
+        error: `Antigravity account "${account?.name || account?.id || "unknown"}" has no cloudaicompanionProject id (loadCodeAssist returned none). Reconnect the account (mapigate connect / Settings) to onboard a project.`,
+      };
+    }
 
     const endpoints = [
       {
@@ -145,7 +165,7 @@ export class AntigravityProvider extends BaseProvider {
 
     const reqHeaders: Record<string, string> = {
       "Content-Type": "application/json",
-      "User-Agent": ANTIGRAVITY_USER_AGENT,
+      "User-Agent": getAntigravityUserAgent(),
       Accept: "application/json",
       ...(context.customHeaders || {}),
     };
@@ -166,10 +186,9 @@ export class AntigravityProvider extends BaseProvider {
           headers: reqHeaders,
           body: ep.body,
           signal: AbortSignal.timeout(timeoutMs),
-          dispatcher: getPublicDnsAgent(),
         };
 
-        let response = ((await undiciFetch(ep.url, fetchOptions)) as unknown as globalThis.Response);
+        let response = ((await fetchWithDnsBypass(ep.url, fetchOptions)) as unknown as globalThis.Response);
 
         if (response.status === 401 || response.status === 403) {
           let rToken = psd.refreshToken || psd.refresh_token;
@@ -210,7 +229,7 @@ export class AntigravityProvider extends BaseProvider {
                     },
                   });
                 }
-                response = ((await undiciFetch(ep.url, { ...fetchOptions, headers: reqHeaders })) as unknown as globalThis.Response);
+                response = ((await fetchWithDnsBypass(ep.url, { ...fetchOptions, headers: reqHeaders })) as unknown as globalThis.Response);
               }
             } catch {}
           }

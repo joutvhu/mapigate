@@ -2,12 +2,11 @@ import type { RawQuotaBucket } from "../../../core/usage/types.js";
 import { parseResetTime } from "../../../core/usage/utils.js";
 import { fetchWithDnsBypass } from "../../../shared/utils/dnsResolver.js";
 import {
-  ANTIGRAVITY_IDE_VERSION,
-  ANTIGRAVITY_USER_AGENT,
   ANTIGRAVITY_QUOTA_SUMMARY_URL,
   GROUP_CONFIGS,
   type WeeklyCacheEntry,
 } from "./types.js";
+import { getAntigravityUserAgent } from "./clientBuild.js";
 
 const WEEKLY_CACHE_TTL_MS = 180_000;
 const weeklyCache = new Map<string, WeeklyCacheEntry>();
@@ -115,7 +114,7 @@ export async function fetchAntigravityWeeklyQuota(
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
-          "User-Agent": ANTIGRAVITY_USER_AGENT,
+          "User-Agent": getAntigravityUserAgent(),
           "Content-Type": "application/json",
         },
         body: JSON.stringify({

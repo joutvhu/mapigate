@@ -1,8 +1,7 @@
 import type { RawProviderQuotaResult, RawQuotaBucket } from "../../../core/usage/types.js";
 import { parseResetTime } from "../../../core/usage/utils.js";
 import {
-  ANTIGRAVITY_IDE_VERSION,
-  ANTIGRAVITY_USER_AGENT,
+  getAntigravityUserAgent,
   ANTIGRAVITY_LOAD_PROJECT_URL,
   CLIENT_METADATA,
 } from "../antigravity/types.js";
@@ -58,7 +57,7 @@ export async function getGeminiCliUsage(
           method: "POST",
           headers: {
             Authorization: `Bearer ${token}`,
-            "User-Agent": ANTIGRAVITY_USER_AGENT,
+            "User-Agent": getAntigravityUserAgent(),
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ metadata: CLIENT_METADATA, mode: 1 }),
@@ -88,7 +87,7 @@ export async function getGeminiCliUsage(
           method: "POST",
           headers: {
             Authorization: `Bearer ${token}`,
-            "User-Agent": ANTIGRAVITY_USER_AGENT,
+            "User-Agent": getAntigravityUserAgent(),
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ project: projectId }),

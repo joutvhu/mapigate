@@ -19,9 +19,6 @@ import {
   convertPrefixItems,
   flattenTypeArrays,
   removeUnsupportedKeywords,
-  DEFAULT_THINKING_AG_SIGNATURE,
-  DEFAULT_THINKING_GEMINI_CLI_SIGNATURE,
-  getDefaultThinkingSignature,
   ANTIGRAVITY_REQUEST_BLACKLIST,
   stripBlacklisted,
   buildIdeRequestId,
@@ -43,20 +40,6 @@ describe("Google Antigravity Provider Execution & Schemas", () => {
 
     it("replaces invalid characters with underscores", () => {
       assert.equal(sanitizeGeminiFunctionName("my!tool?action"), "my_tool_action");
-    });
-  });
-
-  describe("getDefaultThinkingSignature", () => {
-    it("always returns DEFAULT_THINKING_AG_SIGNATURE as the universal fallback for Antigravity (9router standard)", () => {
-      assert.equal(getDefaultThinkingSignature("claude-3-5-sonnet"), DEFAULT_THINKING_AG_SIGNATURE);
-      assert.equal(getDefaultThinkingSignature("claude-opus-4-6-thinking"), DEFAULT_THINKING_AG_SIGNATURE);
-      assert.equal(getDefaultThinkingSignature("ag/claude-3-7-sonnet"), DEFAULT_THINKING_AG_SIGNATURE);
-      assert.equal(getDefaultThinkingSignature("gemini-3.8-flash"), DEFAULT_THINKING_AG_SIGNATURE);
-      assert.equal(getDefaultThinkingSignature("ag/gemini-3.8-flash-high"), DEFAULT_THINKING_AG_SIGNATURE);
-      assert.equal(getDefaultThinkingSignature("gemini-2.5-pro"), DEFAULT_THINKING_AG_SIGNATURE);
-      assert.equal(getDefaultThinkingSignature(), DEFAULT_THINKING_AG_SIGNATURE);
-      assert.equal(getDefaultThinkingSignature(""), DEFAULT_THINKING_AG_SIGNATURE);
-      assert.equal(getDefaultThinkingSignature("unknown-model"), DEFAULT_THINKING_AG_SIGNATURE);
     });
   });
 
@@ -997,7 +980,7 @@ describe("Google Antigravity Provider Execution & Schemas", () => {
       }
     });
 
-    it("selects AG fallback signature for historical tool calls without cached signature", async () => {
+    it("leaves historical tool calls without cached signature unsigned (no thought-signature replay)", async () => {
       const originalFetch = global.fetch;
       let capturedGeminiBody: any = null;
       let capturedClaudeBody: any = null;
@@ -1090,16 +1073,16 @@ describe("Google Antigravity Provider Execution & Schemas", () => {
 
         const geminiModelPart = capturedGeminiBody.request.contents[1].parts[0];
         assert.equal(
-          geminiModelPart.thoughtSignature,
-          DEFAULT_THINKING_AG_SIGNATURE,
-          "Gemini fallback thoughtSignature must match DEFAULT_THINKING_AG_SIGNATURE"
+          "thoughtSignature" in geminiModelPart,
+          false,
+          "Gemini functionCall without a stored signature must stay unsigned (no thought-signature replay)"
         );
 
         const claudeModelPart = capturedClaudeBody.request.contents[1].parts[0];
         assert.equal(
-          claudeModelPart.thoughtSignature,
-          DEFAULT_THINKING_AG_SIGNATURE,
-          "Claude fallback thoughtSignature must match DEFAULT_THINKING_AG_SIGNATURE"
+          "thoughtSignature" in claudeModelPart,
+          false,
+          "Claude functionCall without a stored signature must stay unsigned (no thought-signature replay)"
         );
       } finally {
         global.fetch = originalFetch;
@@ -1512,6 +1495,11 @@ describe("Google Antigravity Provider Execution & Schemas", () => {
         assert.equal(
           capturedBody.request?.systemInstruction?.parts?.[0]?.text,
           "Developer rule 1\n\nSystem rule 2"
+        );
+        assert.equal(
+          "role" in (capturedBody.request?.systemInstruction || {}),
+          false,
+          "systemInstruction must not declare a role"
         );
         assert.equal(capturedBody.request?.contents?.length, 1);
         assert.equal(capturedBody.request?.contents?.[0]?.role, "user");

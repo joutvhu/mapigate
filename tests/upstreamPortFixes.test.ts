@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { stripNullBytes, getDatabase } from "../src/storage/database.js";
 import { OpenAiProvider } from "../src/providers/runtime/openai/provider.js";
 import { normalizeKiroUpstreamModelId } from "../src/providers/runtime/kiro/provider.js";
-import { ANTIGRAVITY_USER_AGENT, ANTIGRAVITY_IDE_VERSION, ANTIGRAVITY_CHANGELIST } from "../src/providers/runtime/antigravity/types.js";
+import { getAntigravityClientBuild, getAntigravityUserAgent } from "../src/providers/runtime/antigravity/clientBuild.js";
 import { models as antigravityModels } from "../src/providers/runtime/antigravity/models.js";
 import { getCapabilitiesForModel } from "../src/core/capabilities/index.js";
 import { checkFallbackError, handleFallbackChat } from "../src/providers/composite/combo/fallbackStrategy.js";
@@ -62,10 +62,16 @@ describe("Upstream 9router Port Fixes", () => {
 
   describe("3. Antigravity hub and Gemini 4 Argon tiers", () => {
     it("uses antigravity client version and User-Agent", () => {
-      assert.equal(ANTIGRAVITY_IDE_VERSION, "2.40.0");
-      assert.equal(ANTIGRAVITY_CHANGELIST, "1042482837");
-      assert.ok(ANTIGRAVITY_USER_AGENT.includes("hub/2.40.0"));
-      assert.ok(ANTIGRAVITY_USER_AGENT.includes("cl=1042482837"));
+      const build = getAntigravityClientBuild();
+      const ua = getAntigravityUserAgent();
+      assert.ok(build.version.length > 0);
+      assert.match(build.cl, /^\d+$/);
+      assert.match(
+        ua,
+        /^antigravity\/hub\/[^ ]+ \(os_type=[^;]+; arch=[^;]+; cl=\d+; auth_method=oauth\)$/
+      );
+      assert.ok(ua.includes(`hub/${build.version}`));
+      assert.ok(ua.includes(`cl=${build.cl}`));
     });
 
     it("registers gemini-4-argon medium and low tiers", () => {

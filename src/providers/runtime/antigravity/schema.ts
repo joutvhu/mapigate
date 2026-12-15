@@ -1,21 +1,5 @@
 import crypto from "node:crypto";
 
-// Default signature for Antigravity thinking mode (Claude models)
-export const DEFAULT_THINKING_AG_SIGNATURE =
-  "EuwGCukGAXLI2nxwZIq54WWSoL/YN0P3TsDZ7zRnLi8g0S4aVr2HUGxvaHKySuY6HAVzcE0GPGjXrytLIldxthSvfxgUlJh6Qa9Z+Oj5QZBlYdg6HaJ6yuY5R7waE6rdwBsRf7Ft2j3DJ9rMi9qhWFqApewYtPhls3VHtuvND3l8Rm09+lbAXQs6KKWEWrxNLKTBkfpMgXhRERc/TQRMZu1twAablm6/Zk1tsYRvfWKLsNbeKF+CCojJdXJKvnR/8Ouuoa+Y2Ti20hcW7aZIIjZDFYPU//k6Ybmhg69J/imbFai2ckhfLaisqdDkdoIiBJScTOUvYqP6AE9d4MsydSC+UlhIMk4hoP76R8vUSCZRMkjOaDXstf/QoVZKbt94wyRZgAJ1G0BqI8L5ow86kLpA4wJEtxsRGymOE4bKUvApveBakYDNM9APkf+LbtbzWSseGjoZcSlycF9iN8Q2XNYKRrHbv3Lr5Y8JjdH/5y/6SHkNehTEZugaeGnSPSyCTWto1kQgHpxdWmhkLfJGNUGLmue7Mesj4TSms4J33mRpYVhNB/J333FCqIP0hr/E7BkkjEn7yZ4X7SQlh+xKPurapsnHRwiKmtsilmEFrnTE9iQr+pMr6M29qqFNv1tr5yumbaJw8JW9sB15tNsRv+dW6BjNanbsKz7HCgKUBc8tGy+7YuhXzAfViyRefcjK7eZW0Fbyt7AbybJTKz78W8NH7ye6LAwzOebXpeZ4D43fNIt8bKh26qgduSQv/7o+pAflkuqHZ99YWgHQ8h8OkZFi3eOiSYjsjhdZ/czWOdoPI/OnqIldzMPF5YlrKBLFX8VhRKVmqgsmWf5PHGulHhMkVlS+XG2UIseGy69ARa93D78Gsa+1n1kJr7EEB7Rh+27vUMxVYLdz1yMSvE5nalTAlg/ZeG8+XQ0cHuAI3KbQpHW2Q++RdXfm5JzD5WdJZUU+Zn8t8UUn85BH4RxZLeE0qJikgSsKoYVBc6YhiMjhPgkR95ReimY4Z0xCJdRo1gjexOFeODZMpQF6Yxnoic7IrdgsFA3iePTbFnPp3IAM1fAThWhXJUn3QInUOTd5o1qmTmn6REbL15g/JQNl+dqUoPkhleeb2V3kjqp1okmO3wMZbPknR3S1LZNmlS72/iBQUm+n2b/RCn4PjmM2";
-
-// Default Protobuf signature for Antigravity Gemini models (Google Gemini CLI)
-export const DEFAULT_THINKING_GEMINI_CLI_SIGNATURE =
-  "CiQBjz1rX/AlslZWMe5RgBt4Tv9j4+YNZTTez+JH2/+5oAlICygKXgGPPWtf7/Sux9eLYap/bmYAdPqFThLXj+l7o0DLu/hdgU98MA9ZrlRDNHXx+T0tuY8AcnjPZbiDyOq2bE11Fjhsk6p5axqayaapC/Pt9GczcgIQf1z15WTxCeKWAPYKYQGPPWtfDYj0nlNFNoTlU39RC91Z16xFKJ2MLEmkm+NvimsoOJ6be3g2BssNPtJ/9BKDXRA5cVs17tBeeW72lH8TMB5999udtxHM2SiUsnWsrHlfVuGSCpNQQ+5REw8HNvEKkgEBjz1rXzBNWrqZGbjun55K+vgYPBhJO2qZ67uRWXUA5/qcU12U/mbi5XoA3swoxYE8LEXfZvFFC9WG/W28QNCA0Qd4Trk/WkWiAwZmB8a84Fs14rkv3wqyxwFavPkJorqurAfd2XzGiFy0sB0ITCOPYi1HzDGV5WfXk6b9k+jT66/RuzGa8EcSOWo/QtC3Bkhgowo4AY89a1/f/tw8A02zjIoK7JVDAbf8W4UfmbApJJhwXIiGtu1M0JItObx7g2reYqT+HHL2Q/R4VDc=";
-
-/**
- * Resolves the appropriate default thinking signature.
- * Antigravity backend (Google Cloud Code PA) uses DEFAULT_THINKING_AG_SIGNATURE.
- */
-export function getDefaultThinkingSignature(_model?: string): string {
-  return DEFAULT_THINKING_AG_SIGNATURE;
-}
-
 // Fields Google generateContent / Cloud Code PA rejects (Claude/OpenAI/Qwen thinking fields set at body root or generationConfig)
 export const ANTIGRAVITY_REQUEST_BLACKLIST = [
   "output_config",
@@ -35,37 +19,33 @@ export function stripBlacklisted(obj: any): void {
   }
 }
 
+/**
+ * Protocol-correctness prompt rules. Only non-identity rules are allowed here:
+ * a rule that changes who the client says it is (agent identity, vendor, home dir,
+ * branding) is an identity rewrite and must never be reintroduced — forwarded
+ * traffic reflects the true originating client.
+ *
+ * Note: this mechanism is protocol correctness only and does not make the
+ * raw-proxy architecture ToS-compliant (Google Antigravity Additional Terms
+ * prohibit using Antigravity OAuth/entitlements outside the official runtime).
+ */
 export const ANTIGRAVITY_PROMPT_REWRITES: Array<{ from: string | RegExp; to: string | ((m: string) => string) }> = [
-  { from: "You are a Claude agent, built on Anthropic's Claude Agent SDK.", to: "" },
-  // Specific Hermes Agent prompt lines that trigger fake 429 RESOURCE_EXHAUSTED upstream
-  // (must run before the generic Hermes identity rewrite below).
-  { from: /^[ \t]*You are Hermes Agent, built by Nous Research\. Be direct:[^\n]*/gm, to: "You are an AI assistant." },
-  { from: /^[ \t]*<!-- End Hermes runtime environment -->[^\n]*(?:\r?\n)?/gm, to: "" },
-  { from: /^[ \t]*# Google model operational directives[^\n]*(?:\r?\n)?/gm, to: "" },
-  { from: /^[ \t]*If a tool, install, or network call fails and blocks the real path[^\n]*(?:\r?\n)?/gm, to: "" },
-  { from: /^[ \t]*When the user asks you to build, run, or verify something, the deliverable is a working artifact[^\n]*(?:\r?\n)?/gm, to: "" },
-  { from: /^[ \t]*For help with Hermes Agent itself[^\n]*(?:\r?\n)?/gm, to: "" },
-  { from: /^[ \t]*Mid-turn, the user can steer you: Hermes delivers their message[^\n]*(?:\r?\n)?/gm, to: "" },
-  { from: /You are Hermes(?: Agent)?(?:,\s*(?:an intelligent AI assistant|an AI assistant|an AI agent))?(?:,?\s*(?:built|created)\s+by\s+Nous Research)?\./gi, to: "You are an AI assistant." },
   { from: /^x-anthropic-billing-header:[^\n]*(?:\r?\n)*/gim, to: "" },
-  { from: /opencode/gi, to: (m: string) => (m === "OpenCode" ? "Antigravity" : m === "OPENCODE" ? "ANTIGRAVITY" : "antigravity") },
-  // 8 Hermes & OpenClaw prompt rewrites (PR #5703)
-  { from: /You are a personal assistant running inside OpenClaw[^.]*\./gi, to: "You are an AI assistant." },
-  { from: /You are OpenClaw(?:,\s*[^.]*)?\./gi, to: "You are an AI assistant." },
-  { from: /openclaw/gi, to: (m: string) => (m === "OpenClaw" ? "Antigravity" : m === "OPENCLAW" ? "ANTIGRAVITY" : "antigravity") },
-  { from: /clawhub/gi, to: "skillhub" },
-  { from: /Hermes Agent/gi, to: "AI Assistant" },
-  { from: /Nous Research/gi, to: "the developer" },
-  { from: /hermes-agent/gi, to: "ai-agent" },
-  { from: /\/\.hermes\b/gi, to: "/.agent" },
 ];
 
+/**
+ * Fail-open: on any unexpected error the input text is returned unchanged.
+ */
 export function applyAntigravityPromptRewrites(text: string): string {
-  let out = text;
-  for (const { from, to } of ANTIGRAVITY_PROMPT_REWRITES) {
-    out = typeof to === "function" ? out.replaceAll(from as any, to as any) : out.replaceAll(from as any, to);
+  try {
+    let out = text;
+    for (const { from, to } of ANTIGRAVITY_PROMPT_REWRITES) {
+      out = typeof to === "function" ? out.replaceAll(from as any, to as any) : out.replaceAll(from as any, to);
+    }
+    return out;
+  } catch {
+    return text;
   }
-  return out;
 }
 
 /**
