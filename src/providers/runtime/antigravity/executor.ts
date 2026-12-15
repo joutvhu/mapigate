@@ -88,28 +88,57 @@ function resolveAccountCredentials(context: ProviderRequestContext): Antigravity
   };
 }
 
-function getGoogleErrorCodes(errorText: string): string[] {
+function getGoogleErrorCodes(errorText: string): { status?: string; reasons: string[] } {
   try {
     const parsed: unknown = JSON.parse(errorText);
-    if (!parsed || typeof parsed !== "object") return [];
+    if (!parsed || typeof parsed !== "object") return { reasons: [] };
     const wrapper = parsed as Record<string, unknown>;
     const error = wrapper.error && typeof wrapper.error === "object"
       ? wrapper.error as Record<string, unknown>
       : wrapper;
-    const candidates: unknown[] = [error.status];
-    if (Array.isArray(error.details)) {
-      for (const detail of error.details) {
-        if (detail && typeof detail === "object") {
-          candidates.push((detail as Record<string, unknown>).reason);
-        }
-      }
-    }
-    return [...new Set(candidates.filter(
-      (code): code is string => typeof code === "string" && /^[A-Z][A-Z0-9_]{0,79}$/.test(code)
-    ))];
+    const isSafeCode = (code: unknown): code is string =>
+      typeof code === "string" && /^[A-Z][A-Z0-9_]{0,79}$/.test(code);
+    const reasons = Array.isArray(error.details)
+      ? error.details.flatMap((detail: unknown) => {
+          if (!detail || typeof detail !== "object") return [];
+          const reason = (detail as Record<string, unknown>).reason;
+          return isSafeCode(reason) ? [reason] : [];
+        })
+      : [];
+    return { status: isSafeCode(error.status) ? error.status : undefined, reasons: [...new Set(reasons)] };
   } catch {
-    return [];
+    return { reasons: [] };
   }
+}
+
+function isAntigravityAccountRestriction(status: number, errorText: string): boolean {
+  if (status !== 403) return false;
+  const { reasons } = getGoogleErrorCodes(errorText);
+  return reasons.includes("VALIDATION_REQUIRED") || reasons.includes("TOS_VIOLATION");
+}
+
+function antigravityErrorResult(
+  response: Response,
+  errorText: string,
+  accountLabel: string,
+  authRetryAttempted: boolean
+): ModelCallResult {
+  if (response.status === 401 || response.status === 403) {
+    const { status, reasons } = getGoogleErrorCodes(errorText);
+    const codes = [status, ...reasons].filter(Boolean);
+    const contextLabel = authRetryAttempted ? "after OAuth refresh" : "without OAuth retry";
+    logger.warn(
+      "ANTIGRAVITY",
+      `${accountLabel}: HTTP ${response.status} ${contextLabel}${codes.length ? ` · ${codes.join(" / ")}` : " · no structured reason"}`
+    );
+  }
+  return {
+    ok: false,
+    status: response.status,
+    headers: Object.fromEntries(response.headers.entries()),
+    error: errorText || `Google Antigravity request failed with status ${response.status}`,
+    ...(isAntigravityAccountRestriction(response.status, errorText) ? { skipAccountFailover: true } : {}),
+  };
 }
 
 export async function executeAntigravity(
@@ -591,9 +620,18 @@ export async function executeAntigravity(
   }
   let upstreamRes = initialDispatch.response;
   let authRetryAttempted = false;
+  let errorText: string | undefined;
+  if (!upstreamRes.ok && upstreamRes.status === 403) {
+    errorText = await upstreamRes.text().catch(() => "");
+  }
 
   // 401 / 403 Auth Retry
-  if (!upstreamRes.ok && (upstreamRes.status === 401 || upstreamRes.status === 403) && providerInstance.handleAuthRefresh) {
+  if (
+    !upstreamRes.ok &&
+    (upstreamRes.status === 401 || upstreamRes.status === 403) &&
+    !isAntigravityAccountRestriction(upstreamRes.status, errorText || "") &&
+    providerInstance.handleAuthRefresh
+  ) {
     const refreshed = await providerInstance.handleAuthRefresh(context, upstreamRes.status);
     if (refreshed) {
       const refreshedCreds = resolveAccountCredentials(context);
@@ -606,20 +644,13 @@ export async function executeAntigravity(
           return authRetryDispatch.errorResult!;
         }
         upstreamRes = authRetryDispatch.response;
+        errorText = undefined;
       }
     }
   }
 
   if (!upstreamRes.ok) {
-    const errText = await upstreamRes.text().catch(() => "");
-    if (upstreamRes.status === 401 || upstreamRes.status === 403) {
-      const codes = getGoogleErrorCodes(errText);
-      const contextLabel = authRetryAttempted ? "after OAuth refresh" : "without OAuth retry";
-      logger.warn(
-        "ANTIGRAVITY",
-        `${accountLabel}: HTTP ${upstreamRes.status} ${contextLabel}${codes.length ? ` · ${codes.join(" / ")}` : " · no structured reason"}`
-      );
-    }
+    const errText = errorText ?? await upstreamRes.text().catch(() => "");
     if (isBare429PromptRejection(upstreamRes.status, errText)) {
       if (envelope.request.systemInstruction?.parts?.length) {
         logger.warn(
@@ -641,12 +672,7 @@ export async function executeAntigravity(
               error: retryErrText || "Google Antigravity rejected prompt (bare 429 RESOURCE_EXHAUSTED)",
             };
           }
-          return {
-            ok: false,
-            status: upstreamRes.status,
-            headers: Object.fromEntries(upstreamRes.headers.entries()),
-            error: retryErrText || `Google Antigravity request failed with status ${upstreamRes.status}`,
-          };
+          return antigravityErrorResult(upstreamRes, retryErrText, accountLabel, authRetryAttempted);
         }
       } else {
         return {
@@ -656,12 +682,7 @@ export async function executeAntigravity(
         };
       }
     } else {
-      return {
-        ok: false,
-        status: upstreamRes.status,
-        headers: Object.fromEntries(upstreamRes.headers.entries()),
-        error: errText || `Google Antigravity request failed with status ${upstreamRes.status}`,
-      };
+      return antigravityErrorResult(upstreamRes, errText, accountLabel, authRetryAttempted);
     }
   }
 

@@ -382,6 +382,7 @@ export async function executeSingleModel(options: ExecuteSingleModelOptions): Pr
       const shouldFailover =
         !res?.headersSent &&
         !customResult.nonRetryable &&
+        !customResult.skipAccountFailover &&
         (resFailure.rateLimited ||
           customResult.status >= 500 ||
           customResult.status === 401 ||

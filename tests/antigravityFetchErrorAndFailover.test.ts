@@ -219,6 +219,120 @@ describe("Antigravity fetch error handling and tag-scoped failover", () => {
     }
   });
 
+  it("does not refresh credentials for explicit Antigravity account restrictions", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const reason of ["VALIDATION_REQUIRED", "TOS_VIOLATION"]) {
+        let fetchCount = 0;
+        let refreshCount = 0;
+        const error = JSON.stringify({
+          error: { status: "PERMISSION_DENIED", details: [{ reason }] },
+        });
+        globalThis.fetch = (async () => {
+          fetchCount++;
+          return new Response(error, { status: 403 });
+        }) as typeof fetch;
+        const context: any = {
+          req: { headers: {} }, res: createMockRes().res,
+          body: { messages: [{ role: "user", content: "hi" }], stream: false },
+          account: { id: "restricted-account", rawApiKey: "test-token", providerSpecificData: { projectId: "test-project" } },
+          targetModel: "gemini-4-hydrogen", clientFormat: "openai", requestId: "restricted-request", startTime: Date.now(),
+        };
+        const result = await executeAntigravity(context, {
+          handleAuthRefresh: async () => { refreshCount++; return false; },
+        });
+        assert.equal(result.status, 403);
+        assert.equal(result.error, error);
+        assert.equal(result.skipAccountFailover, true);
+        assert.equal(fetchCount, 1);
+        assert.equal(refreshCount, 0);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("does not treat an error status or arbitrary body text as a restriction reason", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const error of [
+        { status: "VALIDATION_REQUIRED", details: [] },
+        { status: "PERMISSION_DENIED", message: "VALIDATION_REQUIRED", details: [] },
+      ]) {
+        let refreshCount = 0;
+        globalThis.fetch = (async () => new Response(JSON.stringify({ error }), { status: 403 })) as typeof fetch;
+        const context: any = {
+          req: { headers: {} }, res: createMockRes().res,
+          body: { messages: [{ role: "user", content: "hi" }], stream: false },
+          account: { id: "ambiguous-account", rawApiKey: "test-token", providerSpecificData: { projectId: "test-project" } },
+          targetModel: "gemini-4-hydrogen", clientFormat: "openai", requestId: "ambiguous-request", startTime: Date.now(),
+        };
+        const result = await executeAntigravity(context, {
+          handleAuthRefresh: async () => { refreshCount++; return false; },
+        });
+        assert.equal(result.status, 403);
+        assert.equal(result.skipAccountFailover, undefined);
+        assert.equal(refreshCount, 1);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("preserves an account restriction on the bare-429 prompt retry", async () => {
+    const originalFetch = globalThis.fetch;
+    let fetchCount = 0;
+    try {
+      globalThis.fetch = (async () => {
+        fetchCount++;
+        return fetchCount === 1
+          ? new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Resource has been exhausted (e.g. check quota)." } }), { status: 429 })
+          : new Response(JSON.stringify({ error: { status: "PERMISSION_DENIED", details: [{ reason: "VALIDATION_REQUIRED" }] } }), { status: 403 });
+      }) as typeof fetch;
+      const context: any = {
+        req: { headers: {} }, res: createMockRes().res,
+        body: { messages: [{ role: "system", content: "test" }, { role: "user", content: "hi" }], stream: false },
+        account: { id: "restricted-prompt-retry", rawApiKey: "test-token", providerSpecificData: { projectId: "test-project" } },
+        targetModel: "gemini-4-hydrogen", clientFormat: "openai", requestId: "restricted-prompt", startTime: Date.now(),
+      };
+      const result = await executeAntigravity(context, {});
+      assert.equal(result.status, 403);
+      assert.equal(result.skipAccountFailover, true);
+      assert.equal(fetchCount, 2);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("preserves an explicit account restriction returned after OAuth refresh", async () => {
+    const originalFetch = globalThis.fetch;
+    let fetchCount = 0;
+    let refreshCount = 0;
+    try {
+      globalThis.fetch = (async () => {
+        fetchCount++;
+        return fetchCount === 1
+          ? new Response(JSON.stringify({ error: { status: "UNAUTHENTICATED" } }), { status: 401 })
+          : new Response(JSON.stringify({ error: { status: "PERMISSION_DENIED", details: [{ reason: "VALIDATION_REQUIRED" }] } }), { status: 403 });
+      }) as typeof fetch;
+      const context: any = {
+        req: { headers: {} }, res: createMockRes().res,
+        body: { messages: [{ role: "user", content: "hi" }], stream: false },
+        account: { id: "restricted-after-refresh", rawApiKey: "old-token", providerSpecificData: { projectId: "test-project" } },
+        targetModel: "gemini-4-hydrogen", clientFormat: "openai", requestId: "restricted-refresh", startTime: Date.now(),
+      };
+      const result = await executeAntigravity(context, {
+        handleAuthRefresh: async () => { refreshCount++; context.account.rawApiKey = "new-token"; return true; },
+      });
+      assert.equal(result.status, 403);
+      assert.equal(result.skipAccountFailover, true);
+      assert.equal(fetchCount, 2);
+      assert.equal(refreshCount, 1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("executeAntigravity falls back to global EndpointSettings proxyUrl when provider proxyUrl is empty", async () => {
     const prevSettings = SettingsRepository.getEndpointSettings();
     SettingsRepository.setEndpointSettings({ proxyUrl: "http://127.0.0.1:1" });
@@ -321,6 +435,73 @@ describe("Antigravity fetch error handling and tag-scoped failover", () => {
       modelLockoutManager.reset();
       getProviderCircuitBreaker("antigravity").reset();
       ProviderRepository.deleteAccount(id);
+      if (previous) ProviderRepository.saveProvider(previous);
+      else ProviderRepository.deleteProvider("antigravity");
+    }
+  });
+
+  it("stops trying Antigravity accounts after an explicit restriction but allows combo fallback", async () => {
+    const previous = ProviderRepository.getProviderById("antigravity");
+    ProviderRepository.ensureProviderExists("antigravity");
+    const existing = ProviderRepository.getProviderById("antigravity")!;
+    const ts = Date.now();
+    const tag = `restriction-${ts}`;
+    const ids = [0, 1].map((index) => `ag-restriction-${index}-${ts}`);
+    const originalFetch = globalThis.fetch;
+    const calls: string[] = [];
+    const model = "gemini-4-hydrogen-tiered-xhigh";
+    const modelStr = `antigravity[${tag}]/${model}`;
+    const warning = JSON.stringify({ error: { status: "PERMISSION_DENIED", details: [{ reason: "VALIDATION_REQUIRED" }] } });
+
+    try {
+      ProviderRepository.saveProvider({ ...existing, isActive: true, strategy: "fill-first" });
+      ids.forEach((id, index) => ProviderRepository.addAccount({
+        id, providerId: "antigravity", name: id, rawApiKey: `restriction-token-${index}`,
+        isActive: true, sortOrder: index, providerSpecificData: { tag, projectId: "test-project" },
+      }));
+      LoadBalancer.reset();
+      modelLockoutManager.reset();
+      getProviderCircuitBreaker("antigravity").reset();
+      globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+        calls.push(String((init.headers as Record<string, string>).Authorization));
+        return new Response(warning, { status: 403 });
+      }) as typeof fetch;
+
+      const single = async () => executeSingleModel({
+        req: { headers: {}, path: "/v1/chat/completions", method: "POST" } as unknown as Request,
+        res: createMockRes().res, body: { messages: [{ role: "user", content: "hi" }], stream: false },
+        modelStr, clientFormat: "openai", prefixHash: null, requestId: `ag-restriction-${ts}`,
+        startTime: ts, clientTool: "generic", rawModel: modelStr,
+        rtkStats: { originalTokens: 0, compressedTokens: 0, tokensSaved: 0 },
+      });
+      const first = await single();
+      assert.equal(first.status, 403);
+      assert.equal(first.skipAccountFailover, true);
+      assert.equal(cooldownManager.isTerminal(ids[0]), true);
+      assert.deepEqual(calls, ["Bearer restriction-token-0"]);
+
+      LoadBalancer.reset();
+      const attempts: string[] = [];
+      const combo = await handleFallbackChat({
+        body: { messages: [{ role: "user", content: "hi" }], stream: false },
+        models: [modelStr, "fallback/model"], comboName: "restriction-test", autoSwitch: false,
+        log: { info: () => {}, warn: () => {} },
+        handleSingleModel: async (_body, candidate) => {
+          attempts.push(candidate);
+          return candidate === modelStr ? await single() : { ok: true, status: 200, json: { content: "fallback" } };
+        },
+      });
+      assert.equal(combo.ok, true);
+      assert.deepEqual(attempts, [modelStr, "fallback/model"]);
+      assert.deepEqual(calls, ["Bearer restriction-token-0", "Bearer restriction-token-0"]);
+      assert.equal(cooldownManager.isTerminal(ids[0]), true);
+      assert.equal(cooldownManager.isTerminal(ids[1]), false);
+    } finally {
+      globalThis.fetch = originalFetch;
+      LoadBalancer.reset();
+      modelLockoutManager.reset();
+      getProviderCircuitBreaker("antigravity").reset();
+      for (const id of ids) ProviderRepository.deleteAccount(id);
       if (previous) ProviderRepository.saveProvider(previous);
       else ProviderRepository.deleteProvider("antigravity");
     }

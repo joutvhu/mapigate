@@ -149,6 +149,7 @@ export interface ModelCallResult {
   errorCode?: string;
   errorParam?: string | null;
   nonRetryable?: boolean;
+  skipAccountFailover?: boolean;
   modelUsed?: string;
   accountName?: string;
   logged?: boolean;
