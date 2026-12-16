@@ -2,6 +2,10 @@ import { OpenAiCompatibleProvider } from "../../core/base/openAiProvider.js";
 import type { ProviderProbeContext, ProviderProbeResult, ProviderRequestContext } from "../../core/types.js";
 import { extractModelsFromPayload } from "../../../core/scanner/payloadExtractor.js";
 import { sanitizeSchemaForGemini } from "../../../core/adapters/helpers/toolSchemaNormalize.js";
+import {
+  attachGeminiThoughtSignatures,
+  captureGeminiThoughtSignatures,
+} from "./thoughtSignature.js";
 
 const GEMINI_OPENAI_ALLOWED_FIELDS = new Set([
   "model",
@@ -87,7 +91,30 @@ export class GeminiProvider extends OpenAiCompatibleProvider {
 
   public override transformRequestBody(context: ProviderRequestContext): any {
     const converted = super.transformRequestBody(context);
-    return sanitizeGeminiOpenAiPayload(converted);
+    const sanitized = sanitizeGeminiOpenAiPayload(converted);
+    try {
+      return attachGeminiThoughtSignatures(sanitized);
+    } catch {
+      return sanitized;
+    }
+  }
+
+  public transformResponseChunk(chunk: any, context: ProviderRequestContext): any {
+    try {
+      captureGeminiThoughtSignatures(chunk, context);
+    } catch {
+      // Fail-open
+    }
+    return chunk;
+  }
+
+  public transformResponseBody(body: any, context: ProviderRequestContext): any {
+    try {
+      captureGeminiThoughtSignatures(body, context);
+    } catch {
+      // Fail-open
+    }
+    return body;
   }
 
   public override buildUrl(context: ProviderRequestContext): string {
