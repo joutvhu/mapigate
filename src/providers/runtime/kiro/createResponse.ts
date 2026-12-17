@@ -25,7 +25,7 @@ import {
   responsesApiToOpenAiResponse,
 } from "./createResponseConverter.js";
 import { streamKiroCreateResponse } from "./createResponseStream.js";
-import { readKiroResponseUsage } from "./usage.js";
+import { readKiroResponseUsage, resolveKiroContextWindow } from "./usage.js";
 
 export {
   type KiroCreateResponseMode,
@@ -237,7 +237,9 @@ export async function executeKiroCreateResponse(
   }
 
   const durationMs = Date.now() - startTime;
-  const usage = readKiroResponseUsage(data, context.rtkStats?.compressedTokens || 0);
+  const usage = readKiroResponseUsage(data, context.rtkStats?.compressedTokens || 0, {
+    contextWindow: resolveKiroContextWindow(targetModel),
+  });
   const { promptTokens, completionTokens, cachedTokens, cacheCreationTokens, reasoningTokens } = usage;
   const calculatedCost = ResponseLogger.logSuccess({
     requestId,

@@ -3,7 +3,7 @@ import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
 import { ResponseLogger } from "../../../server/proxy/responseLogger.js";
 import { logger, LogSymbol, formatDoneLine } from "../../../shared/logger.js";
 import { mapKiroCreateResponseError } from "./createResponseConverter.js";
-import { emptyKiroUsage, readKiroResponseUsage } from "./usage.js";
+import { emptyKiroUsage, readKiroResponseUsage, resolveKiroContextWindow } from "./usage.js";
 
 export interface StreamKiroCreateResponseParams {
   upstreamRes: globalThis.Response;
@@ -33,6 +33,7 @@ export async function streamKiroCreateResponse(
   let fullText = "";
   let fullReasoning = "";
   const usage = emptyKiroUsage(context.rtkStats?.compressedTokens || 0);
+  const contextWindow = resolveKiroContextWindow(targetModel);
   let sawToolUse = false;
   let sawRefusalDelta = false;
   let hasOutputContent = false;
@@ -344,7 +345,7 @@ export async function streamKiroCreateResponse(
     } else if (evType === "response.completed" || evType === "response.incomplete") {
       sawTerminalEvent = true;
       terminalUsageRaw = ev.response?.usage;
-      Object.assign(usage, readKiroResponseUsage(ev.response, usage.promptTokens));
+      Object.assign(usage, readKiroResponseUsage(ev.response, usage.promptTokens, { contextWindow }));
       if (evType === "response.incomplete") {
         const reason = ev.response?.incomplete_details?.reason;
         terminalFinishReason = reason === "content_filter" ? "content_filter" : "length";
