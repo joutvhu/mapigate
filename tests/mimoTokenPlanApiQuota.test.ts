@@ -1,12 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { ProviderRepository } from "../src/storage/repositories/providerRepo.js";
 import { getXiaomiTokenPlanUsage } from "../src/providers/runtime/xiaomi-tokenplan/quota.js";
-import {
-  clearMimoPlatformSignCache,
-  MIMO_PLATFORM_DETAIL_URL,
-  MIMO_PLATFORM_SIGN_KEY_URL,
-  MIMO_PLATFORM_USAGE_URL,
-} from "../src/providers/runtime/xiaomi-tokenplan/tokenPlanPlatform.js";
+
 
 const API_KEY = "tp-test-secret";
 const SGP_URL = "https://token-plan-sgp.xiaomimimo.com/v1/platform/token_plan";
@@ -75,54 +71,46 @@ test("Token Plan uses only the configured trusted regional API host", async () =
   assert.equal(called, false);
 });
 
-test("an expired console cookie cannot suppress valid official API quota", async () => {
-  clearMimoPlatformSignCache();
+test("retired Token Plan cookies are removed on read, insert, and unrelated updates", () => {
+  const id = `tokenplan-cookie-${Date.now()}`;
+  ProviderRepository.addAccount({
+    id,
+    providerId: "xiaomi-tokenplan",
+    name: "Token Plan",
+    rawApiKey: "tp-test",
+    providerSpecificData: { region: "sgp", mimoCookie: "secret-cookie", tag: "primary" },
+  });
+  try {
+    assert.deepEqual(ProviderRepository.getAccountById(id)?.providerSpecificData, { region: "sgp", tag: "primary" });
+    ProviderRepository.updateAccount(id, { name: "Renamed Token Plan" });
+    assert.equal(ProviderRepository.getAccountById(id)?.name, "Renamed Token Plan");
+    assert.deepEqual(ProviderRepository.getAccountById(id)?.providerSpecificData, { region: "sgp", tag: "primary" });
+  } finally {
+    ProviderRepository.deleteAccount(id);
+  }
+});
+
+test("stored console cookies are ignored and never sent", async () => {
   const calls: string[] = [];
   const fetchFn: typeof fetch = async (input, init) => {
-    const url = String(input);
-    calls.push(url);
-    if (url === SGP_URL) {
-      assert.equal((init?.headers as Record<string, string>).Authorization, `Bearer ${API_KEY}`);
-      assert.equal((init?.headers as Record<string, string>).Cookie, undefined);
-      return jsonResponse(planResponse());
-    }
-    assert.equal(url, MIMO_PLATFORM_SIGN_KEY_URL);
-    return jsonResponse({ message: "Unauthorized" }, 401);
+    calls.push(String(input));
+    assert.equal((init?.headers as Record<string, string>).Cookie, undefined);
+    return jsonResponse(planResponse());
   };
   const result = await getXiaomiTokenPlanUsage(API_KEY, { region: "sgp", mimoCookie: COOKIE }, { fetchFn });
-  assert.deepEqual(calls, [SGP_URL, MIMO_PLATFORM_SIGN_KEY_URL]);
-  assert.equal(result.error, undefined);
+  assert.deepEqual(calls, [SGP_URL]);
   assert.equal(result.quotas?.plan_credits.remainingPercentage, 75);
+  assert.equal(result.quotas?.token_plan_weekly_token, undefined);
 });
 
-test("a valid console cookie adds existing detail without replacing official API credits", async () => {
-  clearMimoPlatformSignCache();
-  const fetchFn: typeof fetch = async (input) => {
-    switch (String(input)) {
-      case SGP_URL: return jsonResponse(planResponse());
-      case MIMO_PLATFORM_SIGN_KEY_URL:
-        return jsonResponse({ code: 0, data: { signKey: "test-sign-key", epoch: 123, expiresAt: Math.floor(Date.now() / 1000) + 3600 } });
-      case MIMO_PLATFORM_USAGE_URL:
-        return jsonResponse({ code: 0, data: { usage: { items: [{ name: "weekly_token", used: 20, limit: 100, percent: 0.2 }] } } });
-      case MIMO_PLATFORM_DETAIL_URL:
-        return jsonResponse({ code: 0, data: { planCode: "pro" } });
-      default: throw new Error(`Unexpected URL ${String(input)}`);
-    }
-  };
-  const result = await getXiaomiTokenPlanUsage(API_KEY, { region: "sgp", mimoCookie: COOKIE }, { fetchFn });
-  assert.equal(result.error, undefined);
-  assert.equal(result.quotas?.plan_credits.remainingPercentage, 75);
-  assert.equal(result.quotas?.token_plan_weekly_token.remainingPercentage, 80);
-});
-
-test("official API errors are surfaced without leaking credentials or silently falling back to a cookie", async () => {
+test("official API errors are surfaced without leaking credentials", async () => {
   for (const status of [401, 403, 404, 429, 500]) {
     const calls: string[] = [];
     const fetchFn: typeof fetch = async (input) => {
       calls.push(String(input));
       return jsonResponse({ error: { message: `invalid ${API_KEY} ${COOKIE}` } }, status);
     };
-    const result = await getXiaomiTokenPlanUsage(API_KEY, { mimoCookie: COOKIE }, { fetchFn });
+    const result = await getXiaomiTokenPlanUsage(API_KEY, { region: "sgp" }, { fetchFn });
     assert.deepEqual(calls, [SGP_URL]);
     assert.deepEqual(result.quotas, {});
     assert.match(result.error ?? "", new RegExp(String(status)));

@@ -9,6 +9,12 @@ function serializePsd(psd?: Record<string, any> | null): string | null {
   return CryptoVault.encrypt(JSON.stringify(psd));
 }
 
+function stripRetiredTokenPlanCookie(providerId: string, psd?: Record<string, any>): Record<string, any> | undefined {
+  if (!psd || (providerId !== "xiaomi-tokenplan" && providerId !== "xmtp") || !("mimoCookie" in psd)) return psd;
+  const { mimoCookie: _retiredCookie, ...rest } = psd;
+  return Object.keys(rest).length > 0 ? rest : undefined;
+}
+
 function deserializePsd(raw?: string | null): Record<string, any> | undefined {
   if (!raw) return undefined;
   if (raw.trim().startsWith("{")) {
@@ -421,7 +427,7 @@ export class ProviderRepository {
     );
 
     return rows.map((r) => {
-      const psd = deserializePsd(r.provider_specific_data);
+      const psd = stripRetiredTokenPlanCookie(r.provider_id, deserializePsd(r.provider_specific_data));
       return {
         id: r.id,
         providerId: r.provider_id,
@@ -508,7 +514,7 @@ export class ProviderRepository {
     }
 
     return rows.map((r) => {
-      const psd = deserializePsd(r.provider_specific_data);
+      const psd = stripRetiredTokenPlanCookie(r.provider_id, deserializePsd(r.provider_specific_data));
       return {
         id: r.id,
         providerId: r.provider_id,
@@ -584,7 +590,7 @@ export class ProviderRepository {
     }
 
     return rows.map((r) => {
-      const psd = deserializePsd(r.provider_specific_data);
+      const psd = stripRetiredTokenPlanCookie(r.provider_id, deserializePsd(r.provider_specific_data));
       return {
         id: r.id,
         providerId: r.provider_id,
@@ -640,7 +646,7 @@ export class ProviderRepository {
       }
       return undefined;
     }
-    const psd = deserializePsd(r.provider_specific_data);
+    const psd = stripRetiredTokenPlanCookie(r.provider_id, deserializePsd(r.provider_specific_data));
     return {
       id: r.id,
       providerId: r.provider_id,
@@ -673,9 +679,12 @@ export class ProviderRepository {
     const rawKey = account.rawApiKey || "";
     const encryptedKey = CryptoVault.encrypt(rawKey);
     const now = Date.now();
-    const psd = account.tag && !account.providerSpecificData?.tag
+    const psd = stripRetiredTokenPlanCookie(
+      provider.id,
+      account.tag && !account.providerSpecificData?.tag
       ? { ...account.providerSpecificData, tag: account.tag }
-      : account.providerSpecificData;
+      : account.providerSpecificData
+    );
     const psdSerialized = serializePsd(psd);
     const maxOrderRow = db.get<any>(
       "SELECT MAX(sort_order) as max_order FROM provider_accounts WHERE provider_id = ?",
@@ -780,7 +789,12 @@ export class ProviderRepository {
           }
         }
       }
-      newPsd = Object.keys(mergedPsd).length > 0 ? serializePsd(mergedPsd) : null;
+      const sanitizedPsd = stripRetiredTokenPlanCookie(existing.provider_id, mergedPsd);
+      newPsd = sanitizedPsd ? serializePsd(sanitizedPsd) : null;
+    } else if (existing.provider_id === "xiaomi-tokenplan" || existing.provider_id === "xmtp") {
+      const existingPsd = deserializePsd(existing.provider_specific_data);
+      const sanitizedPsd = stripRetiredTokenPlanCookie(existing.provider_id, existingPsd);
+      newPsd = sanitizedPsd ? serializePsd(sanitizedPsd) : null;
     }
 
     db.run(

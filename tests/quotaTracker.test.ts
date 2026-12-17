@@ -1560,7 +1560,7 @@ test("Xiaomi MiMo & Token Plan Handler - avoids inaccurate local estimation and 
   const resEmpty = await getMimoUsage("tp-sample-key", providerId, {}, accountId);
   assert.equal(resEmpty.plan, "Xiaomi MiMo");
   assert.deepEqual(resEmpty.quotas, {});
-  assert.ok(resEmpty.message?.includes("Add an optional mimo.mi.com Cookie"));
+  assert.ok(resEmpty.message?.includes("No Xiaomi MiMo session"));
 
   // 2. Dispatching through fetchRawQuotaForProvider
   const dispatchRes = await fetchRawQuotaForProvider({

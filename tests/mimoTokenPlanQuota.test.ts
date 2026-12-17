@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { metadata as xiaomiTokenplanMetadata } from "../src/providers/runtime/xiaomi-tokenplan/metadata.js";
-import { getMimoUsage } from "../src/providers/runtime/mimo/quota.js";
+import { fetchMimoPlatformTokenPlanUsage } from "../src/providers/runtime/xiaomi-tokenplan/tokenPlanPlatform.js";
 import {
   buildMimoPlatformSignHeaders,
   clearMimoPlatformSignCache,
@@ -17,9 +17,8 @@ import {
 } from "../src/providers/runtime/xiaomi-tokenplan/tokenPlanParser.js";
 import { maskSensitivePsd } from "../src/shared/utils/security.js";
 
-test("xiaomi-tokenplan metadata declares optionalCookie with sensitive mimoCookie field", () => {
-  assert.equal(xiaomiTokenplanMetadata.optionalCookie?.field, "mimoCookie");
-  assert.ok(xiaomiTokenplanMetadata.optionalCookie?.label);
+test("xiaomi-tokenplan metadata no longer requests a platform cookie", () => {
+  assert.equal(xiaomiTokenplanMetadata.optionalCookie, undefined);
   const masked = maskSensitivePsd({ region: "sgp", mimoCookie: "userId=123; mimo-mi-st_serviceToken=abc" });
   assert.equal(masked?.region, "sgp");
   assert.equal(masked?.mimoCookie, "••••••••");
@@ -93,7 +92,7 @@ test("parseMimoPlatformTokenPlanResponse maps usage items, hides zero-limit comp
   assert.equal(parsed.quotas?.token_plan_total_token.resetAt, Date.parse("2026-06-01T00:00:00Z"));
 });
 
-test("getMimoUsage uses mimoCookie to fetch sign-key and signed tokenPlan usage & detail", async () => {
+test("platform cookie client fetches sign-key and signed tokenPlan usage and detail", async () => {
   clearMimoPlatformSignCache();
   const seenCalls: Array<{ url: string; headers: Record<string, string> }> = [];
 
@@ -153,12 +152,9 @@ test("getMimoUsage uses mimoCookie to fetch sign-key and signed tokenPlan usage 
     return new Response("Not Found", { status: 404 });
   }) as typeof fetch;
 
-  const result = await getMimoUsage(
-    "",
-    "xiaomi-tokenplan",
-    { region: "sgp", mimoCookie: "userId=1; mimo-mi-st_serviceToken=abc" },
-    "acc-1",
-    { fetchFn: mockFetch }
+  const result = await fetchMimoPlatformTokenPlanUsage(
+    "userId=1; mimo-mi-st_serviceToken=abc",
+    mockFetch
   );
 
   assert.equal(result.plan, "Standard Monthly Plan");
@@ -170,7 +166,7 @@ test("getMimoUsage uses mimoCookie to fetch sign-key and signed tokenPlan usage 
   assert.equal(seenCalls.length, 3);
 });
 
-test("getMimoUsage retries once when upstream returns SIGN_KEY_MISSING and surfaces 401 expiry", async () => {
+test("platform cookie client retries once after SIGN_KEY_MISSING and surfaces 401 expiry", async () => {
   clearMimoPlatformSignCache();
   let signKeyCalls = 0;
   let usageCalls = 0;
@@ -216,12 +212,9 @@ test("getMimoUsage retries once when upstream returns SIGN_KEY_MISSING and surfa
     return new Response("Not Found", { status: 404 });
   }) as typeof fetch;
 
-  const okRes = await getMimoUsage(
-    "",
-    "xiaomi-tokenplan",
-    { mimoCookie: "userId=2; mimo-mi-st_serviceToken=retry-tok" },
-    "acc-retry",
-    { fetchFn: retryFetch }
+  const okRes = await fetchMimoPlatformTokenPlanUsage(
+    "userId=2; mimo-mi-st_serviceToken=retry-tok",
+    retryFetch
   );
   assert.equal(signKeyCalls, 2);
   assert.equal(usageCalls, 2);
@@ -230,12 +223,9 @@ test("getMimoUsage retries once when upstream returns SIGN_KEY_MISSING and surfa
 
   clearMimoPlatformSignCache();
   const expiredFetch = (async () => new Response("Unauthorized", { status: 401 })) as unknown as typeof fetch;
-  const expiredRes = await getMimoUsage(
-    "",
-    "xiaomi-tokenplan",
-    { mimoCookie: "userId=3; mimo-mi-st_serviceToken=expired" },
-    "acc-exp",
-    { fetchFn: expiredFetch }
+  const expiredRes = await fetchMimoPlatformTokenPlanUsage(
+    "userId=3; mimo-mi-st_serviceToken=expired",
+    expiredFetch
   );
   assert.match(expiredRes.error || "", /cookie expired/i);
   assert.deepEqual(expiredRes.quotas, {});

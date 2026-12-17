@@ -55,12 +55,6 @@ export const metadata: ProviderRegistryItem = {
     { "value": "claude", "label": "Anthropic API (/anthropic/v1/messages) - Recommended" },
     { "value": "openai", "label": "OpenAI API (/v1/chat/completions)" }
   ],
-  "optionalCookie": {
-    "field": "mimoCookie",
-    "label": "MiMo Platform Cookie (Optional)",
-    "placeholder": "userId=...; mimo-mi-st_serviceToken=...; mimo-mi-st_slh=...; mimo-mi-st_ph=...",
-    "hint": "Optional: copy the Cookie header from mimo.mi.com/platform/console/plan-manage to add detailed Token Plan buckets. Official quota is fetched with the API key and does not require this cookie."
-  },
   "hasProviderSpecificData": true,
   models
 };

@@ -1,9 +1,5 @@
 import type { RawProviderQuotaResult, RawQuotaBucket } from "../../../core/usage/types.js";
 import { parseResetTime } from "../../../core/usage/utils.js";
-import {
-  extractMimoPlatformCookie,
-  fetchMimoPlatformTokenPlanUsage,
-} from "./tokenPlanPlatform.js";
 
 export const TOKEN_PLAN_API_REGIONS = ["cn", "sgp", "ams"] as const;
 
@@ -84,16 +80,5 @@ export async function getXiaomiTokenPlanUsage(
 ): Promise<RawProviderQuotaResult> {
   const fetchFn = options?.fetchFn || globalThis.fetch;
   const region = String(providerSpecificData?.region || "sgp").toLowerCase();
-  const apiResult = await fetchTokenPlanApiUsage(apiKey.trim(), region, fetchFn);
-  const cookie = extractMimoPlatformCookie(providerSpecificData);
-  if (apiResult.error || !cookie) return apiResult;
-
-  const cookieResult = await fetchMimoPlatformTokenPlanUsage(cookie, fetchFn, {
-    fallbackPlanName: "Xiaomi MiMo Token Plan",
-  });
-  if (cookieResult.error || !cookieResult.quotas) return apiResult;
-  return {
-    plan: apiResult.plan || cookieResult.plan,
-    quotas: { ...cookieResult.quotas, ...apiResult.quotas },
-  };
+  return await fetchTokenPlanApiUsage(apiKey.trim(), region, fetchFn);
 }
