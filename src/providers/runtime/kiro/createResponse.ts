@@ -211,6 +211,7 @@ export async function executeKiroCreateResponse(
       targetModel,
       responseId,
       created,
+      providerRequest: { url, headers: reqHeaders, body: payload },
     });
   }
 

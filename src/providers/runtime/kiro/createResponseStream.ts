@@ -13,12 +13,14 @@ export interface StreamKiroCreateResponseParams {
   targetModel: string;
   responseId: string;
   created: number;
+  /** Upstream request URL, outgoing headers, and payload for the payload-trace provider request snapshot. */
+  providerRequest: { url: string; headers: Record<string, string>; body: any };
 }
 
 export async function streamKiroCreateResponse(
   params: StreamKiroCreateResponseParams
 ): Promise<ModelCallResult> {
-  const { upstreamRes, res, context, rawModel, targetModel, responseId, created } = params;
+  const { upstreamRes, res, context, rawModel, targetModel, responseId, created, providerRequest } = params;
   const { req, clientFormat, startTime, requestId, reqTag = "KIRO" } = context;
 
   const reader = upstreamRes.body?.getReader();
@@ -39,6 +41,9 @@ export async function streamKiroCreateResponse(
   let toolIdxCounter = 0;
   let activeToolIdx = 0;
   let clientDisconnected = false;
+  let lastEventType: string | undefined;
+  let sawTerminalEvent = false;
+  let terminalUsageRaw: any;
   const pendingRawChunks: string[] = [];
   const itemIdToToolIdx = new Map<string, number>();
   const itemsWithArgsDelta = new Set<string>();
@@ -106,6 +111,7 @@ export async function streamKiroCreateResponse(
     }
 
     const evType = ev?.type;
+    if (typeof evType === "string") lastEventType = evType;
     if (evType === "kiro:keep_alive") return null;
 
     if (
@@ -336,6 +342,8 @@ export async function streamKiroCreateResponse(
         }
       }
     } else if (evType === "response.completed" || evType === "response.incomplete") {
+      sawTerminalEvent = true;
+      terminalUsageRaw = ev.response?.usage;
       Object.assign(usage, readKiroResponseUsage(ev.response, usage.promptTokens));
       if (evType === "response.incomplete") {
         const reason = ev.response?.incomplete_details?.reason;
@@ -428,6 +436,46 @@ export async function streamKiroCreateResponse(
     usage.completionTokens = Math.ceil((fullText.length + fullReasoning.length) / 4);
   }
   const { promptTokens, completionTokens, cachedTokens, cacheCreationTokens, reasoningTokens } = usage;
+
+  // Assemble the final OpenAI-shaped assistant message that reflects what was streamed to the
+  // client, mirroring the non-streaming sibling's clientResponse.body shape. Streamed tool-call
+  // arguments are not retained for reassembly here, so tool usage is reflected via finish_reason.
+  const buildStreamClientResponseBody = () => ({
+    id: responseId,
+    object: "chat.completion",
+    created,
+    model: rawModel,
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: fullText || null,
+          ...(fullReasoning ? { reasoning_content: fullReasoning } : {}),
+        },
+        finish_reason: terminalFinishReason || (sawToolUse ? "tool_calls" : "stop"),
+      },
+    ],
+    usage: {
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      total_tokens: promptTokens + completionTokens,
+      ...(cachedTokens ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}),
+      ...(reasoningTokens ? { completion_tokens_details: { reasoning_tokens: reasoningTokens } } : {}),
+    },
+  });
+
+  if (logger.isDebugEnabled()) {
+    logger.debugLine(
+      reqTag,
+      LogSymbol.USAGE,
+      `kiro stream trace · lastEvent=${lastEventType ?? "none"} · terminalEvent=${sawTerminalEvent} · ` +
+        `terminalUsage=${terminalUsageRaw === undefined ? "none" : JSON.stringify(terminalUsageRaw)} · ` +
+        `clientDisconnected=${clientDisconnected} · hasOutputContent=${hasOutputContent} · ` +
+        `sawToolUse=${sawToolUse} · promptTokens=${usage.promptTokens}`
+    );
+  }
+
   const calculatedCost = ResponseLogger.logSuccess({
     requestId,
     startTime,
@@ -450,6 +498,16 @@ export async function streamKiroCreateResponse(
     is1mContext: context.is1mContext,
     requestHeaders: req?.headers as Record<string, string>,
     requestBody: req?.body,
+    providerRequest,
+    providerResponse: {
+      status: upstreamRes.status,
+      headers: Object.fromEntries(upstreamRes.headers.entries()),
+    },
+    clientResponse: {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      body: buildStreamClientResponseBody(),
+    },
   });
   const doneMsg = formatDoneLine({
     durationMs,
