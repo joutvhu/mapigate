@@ -674,7 +674,7 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
     assert.equal(okAttempt3.ok, true);
     assert.deepEqual(seenAttempts, ["1;max=3", "2;max=3", "3;max=3"]);
     assert.equal(seenFallback, "0;max=0");
-    assert.ok(seenUa.startsWith("KiroIDE/") && seenUa.includes("acp-client/kiro-ide"));
+    assert.ok(seenUa.startsWith("KiroIDE/") && seenUa.includes("KAS/") && seenUa.includes("md/appVersion-"));
   });
 
   it("honors UI customHeaders overrides/disables and handles output_item.done tool arguments fallback", async () => {
@@ -685,7 +685,9 @@ describe("Kiro Converter - OpenAI to CodeWhisperer wire format", () => {
     assert.equal(metadata.baseUrl, "https://runtime.us-east-1.kiro.dev/v1/responses");
     assert.equal(metadata.defaultHeaders?.["x-amzn-kiro-origin"], "AI_EDITOR");
     assert.equal(metadata.defaultHeaders?.["x-amzn-codewhisperer-optout"], "true");
-    assert.ok(metadata.defaultHeaders?.["User-Agent"]?.includes("acp-client/kiro-ide"));
+    assert.ok(metadata.defaultHeaders?.["User-Agent"]?.startsWith("KiroIDE/"));
+    assert.ok(!metadata.defaultHeaders?.["User-Agent"]?.includes("acp-client"));
+    assert.ok(!metadata.defaultHeaders?.["User-Agent"]?.includes("aws-sdk-js"));
 
     let capturedHeaders: Record<string, string> = {};
     const originalFetch = global.fetch;

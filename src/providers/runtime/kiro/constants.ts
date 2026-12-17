@@ -3,8 +3,8 @@
  * Single Source of Truth (SSOT) for Kiro runtime provider.
  */
 
-export const KIRO_IDE_VERSION = "1.7.25";
-export const KIRO_KAS_VERSION = "0.66.164";
+export const KIRO_IDE_VERSION = "1.7.43";
+export const KIRO_KAS_VERSION = "0.66.172";
 export const KIRO_OS_PLATFORM = "win32";
 export const KIRO_DEFAULT_REGION = "us-east-1";
 export const KIRO_CLIENT_ATTRIBUTION = "kiro-ide";
@@ -32,11 +32,17 @@ export function resolveKiroTokenType(authMethod?: string): string | undefined {
 }
 
 /**
- * Standard Kiro User-Agent matching official Kiro IDE & KAS.
- * Format: aws-sdk-js/3.0.0 KiroIDE/{appVersion} KAS/{kasVersion} os/{platform} md/appVersion-{appVersion}
+ * Standard Kiro data-plane User-Agent matching official Kiro IDE & KAS.
+ *
+ * Verified against Kiro IDE 1.7.43 (kiroAgent 1.1.1501, KAS 0.66.172):
+ * the UA is built by `rZa(clientInfo, tQ, platform)` in extension.js as
+ * `KiroIDE/{version} KAS/{kas} os/{platform} md/appVersion-{version}`.
+ * The legacy `aws-sdk-js/3.0.0` prefix was removed, and for the `kiro-ide`
+ * client `withClientUserAgentHeader` no longer appends `acp-client/kiro-ide`.
+ * Format: KiroIDE/{appVersion} KAS/{kasVersion} os/{platform} md/appVersion-{appVersion}
  */
-export const KIRO_USER_AGENT = `aws-sdk-js/3.0.0 KiroIDE/${KIRO_IDE_VERSION} KAS/${KIRO_KAS_VERSION} os/${KIRO_OS_PLATFORM} md/appVersion-${KIRO_IDE_VERSION}`;
-export const KIRO_CREATE_RESPONSE_USER_AGENT = `KiroIDE/${KIRO_IDE_VERSION} KAS/${KIRO_KAS_VERSION} os/${KIRO_OS_PLATFORM} md/appVersion-${KIRO_IDE_VERSION} acp-client/${KIRO_CLIENT_ATTRIBUTION}`;
+export const KIRO_USER_AGENT = `KiroIDE/${KIRO_IDE_VERSION} KAS/${KIRO_KAS_VERSION} os/${KIRO_OS_PLATFORM} md/appVersion-${KIRO_IDE_VERSION}`;
+export const KIRO_CREATE_RESPONSE_USER_AGENT = KIRO_USER_AGENT;
 
 /**
  * Common default headers required by Kiro endpoints

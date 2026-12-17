@@ -252,15 +252,15 @@ describe("Kiro Session Extraction, Cache Recovery & Stickiness", () => {
 
   describe("5. Kiro Constants & Workflow Header Forwarding (SSOT)", () => {
     it("maintains expected KIRO_USER_AGENT format matching official Kiro IDE and KAS", () => {
-      assert.equal(KIRO_IDE_VERSION, "1.7.25");
-      assert.equal(KIRO_KAS_VERSION, "0.66.164");
+      assert.equal(KIRO_IDE_VERSION, "1.7.43");
+      assert.equal(KIRO_KAS_VERSION, "0.66.172");
       assert.equal(
         KIRO_USER_AGENT,
-        "aws-sdk-js/3.0.0 KiroIDE/1.7.25 KAS/0.66.164 os/win32 md/appVersion-1.7.25"
+        "KiroIDE/1.7.43 KAS/0.66.172 os/win32 md/appVersion-1.7.43"
       );
       assert.equal(
         KIRO_CREATE_RESPONSE_USER_AGENT,
-        "KiroIDE/1.7.25 KAS/0.66.164 os/win32 md/appVersion-1.7.25 acp-client/kiro-ide"
+        "KiroIDE/1.7.43 KAS/0.66.172 os/win32 md/appVersion-1.7.43"
       );
     });
 
