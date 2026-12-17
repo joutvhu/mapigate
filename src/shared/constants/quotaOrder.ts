@@ -121,10 +121,12 @@ const FALLBACK_QUOTA_ORDER_MAP: Record<string, string[]> = {
     "Wallet Balance",
   ],
   "xiaomi-tokenplan": [
+    "Plan Credits",
     "Monthly Tokens",
     "Weekly Quota",
   ],
   xmtp: [
+    "Plan Credits",
     "Monthly Tokens",
     "Weekly Quota",
   ],

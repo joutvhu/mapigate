@@ -2,7 +2,7 @@ import { OpenAiCompatibleProvider } from "../../core/base/openAiProvider.js";
 import { metadata } from "./metadata.js";
 import type { ProviderRequestContext } from "../../core/types.js";
 import type { ProviderUsageContext, RawProviderQuotaResult } from "../../../core/usage/types.js";
-import { getMimoUsage } from "../../runtime/mimo/quota.js";
+import { getXiaomiTokenPlanUsage } from "./quota.js";
 import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
 import {
   rescueInlineToolsInChunk,
@@ -19,11 +19,9 @@ export class XiaomiTokenplanProvider extends OpenAiCompatibleProvider {
   }
 
   public async fetchQuota(context: ProviderUsageContext): Promise<RawProviderQuotaResult> {
-    return await getMimoUsage(
+    return await getXiaomiTokenPlanUsage(
       context.account.rawApiKey,
-      context.providerId,
-      context.account.providerSpecificData,
-      context.account.id
+      context.account.providerSpecificData
     );
   }
 

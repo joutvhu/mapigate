@@ -1558,9 +1558,9 @@ test("Xiaomi MiMo & Token Plan Handler - avoids inaccurate local estimation and 
 
   // 1. Plain API key without upstream quota endpoint returns empty quotas without fake calculations
   const resEmpty = await getMimoUsage("tp-sample-key", providerId, {}, accountId);
-  assert.equal(resEmpty.plan, "Xiaomi MiMo Token Plan");
+  assert.equal(resEmpty.plan, "Xiaomi MiMo");
   assert.deepEqual(resEmpty.quotas, {});
-  assert.ok(resEmpty.message?.includes("does not provide an upstream quota API"));
+  assert.ok(resEmpty.message?.includes("Add an optional mimo.mi.com Cookie"));
 
   // 2. Dispatching through fetchRawQuotaForProvider
   const dispatchRes = await fetchRawQuotaForProvider({
@@ -1579,7 +1579,7 @@ test("Xiaomi MiMo & Token Plan Handler - avoids inaccurate local estimation and 
 
   assert.equal(dispatchRes.plan, "Xiaomi MiMo Token Plan");
   assert.deepEqual(dispatchRes.quotas, {});
-  assert.ok(dispatchRes.message?.includes("does not provide an upstream quota API"));
+  assert.match(dispatchRes.error ?? "", /401|invalid/i);
 
   // 3. Upstream session endpoint (mock passToken) parses real upstream percentage
   const mockSessionFetch: typeof fetch = (async (url: any, opts: any) => {

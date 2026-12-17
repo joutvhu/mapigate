@@ -26,7 +26,7 @@ import Prov_volcengine_coding_plan from "../../catalog/volcengine-coding-plan/pr
 import Prov_watsonx from "../../catalog/watsonx/provider.js";
 import Prov_windsurf from "../../runtime/windsurf/provider.js";
 import Prov_writer from "../../catalog/writer/provider.js";
-import Prov_xiaomi_tokenplan from "../../catalog/xiaomi-tokenplan/provider.js";
+import Prov_xiaomi_tokenplan from "../../runtime/xiaomi-tokenplan/provider.js";
 import Prov_xkiro from "../../runtime/xkiro/provider.js";
 import Prov_yi from "../../catalog/yi/provider.js";
 import Prov_zai from "../../catalog/zai/provider.js";

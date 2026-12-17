@@ -27,7 +27,7 @@ import { metadata as volcengine_coding_plan } from "../../catalog/volcengine-cod
 import { metadata as watsonx } from "../../catalog/watsonx/metadata.js";
 import { metadata as windsurf } from "../../runtime/windsurf/metadata.js";
 import { metadata as writer } from "../../catalog/writer/metadata.js";
-import { metadata as xiaomi_tokenplan } from "../../catalog/xiaomi-tokenplan/metadata.js";
+import { metadata as xiaomi_tokenplan } from "../../runtime/xiaomi-tokenplan/metadata.js";
 import { metadata as xkiro } from "../../runtime/xkiro/metadata.js";
 import { metadata as yi } from "../../catalog/yi/metadata.js";
 import { metadata as zai } from "../../catalog/zai/metadata.js";

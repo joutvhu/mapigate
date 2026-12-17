@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { metadata as xiaomiTokenplanMetadata } from "../src/providers/catalog/xiaomi-tokenplan/metadata.js";
+import { metadata as xiaomiTokenplanMetadata } from "../src/providers/runtime/xiaomi-tokenplan/metadata.js";
 import { getMimoUsage } from "../src/providers/runtime/mimo/quota.js";
 import {
   buildMimoPlatformSignHeaders,
@@ -10,11 +10,11 @@ import {
   MIMO_PLATFORM_DETAIL_URL,
   MIMO_PLATFORM_SIGN_KEY_URL,
   MIMO_PLATFORM_USAGE_URL,
-} from "../src/providers/runtime/mimo/tokenPlanPlatform.js";
+} from "../src/providers/runtime/xiaomi-tokenplan/tokenPlanPlatform.js";
 import {
   formatTokenPlanItemLabel,
   parseMimoPlatformTokenPlanResponse,
-} from "../src/providers/runtime/mimo/tokenPlanParser.js";
+} from "../src/providers/runtime/xiaomi-tokenplan/tokenPlanParser.js";
 import { maskSensitivePsd } from "../src/shared/utils/security.js";
 
 test("xiaomi-tokenplan metadata declares optionalCookie with sensitive mimoCookie field", () => {
@@ -154,7 +154,7 @@ test("getMimoUsage uses mimoCookie to fetch sign-key and signed tokenPlan usage 
   }) as typeof fetch;
 
   const result = await getMimoUsage(
-    "tp-test-key",
+    "",
     "xiaomi-tokenplan",
     { region: "sgp", mimoCookie: "userId=1; mimo-mi-st_serviceToken=abc" },
     "acc-1",
@@ -217,7 +217,7 @@ test("getMimoUsage retries once when upstream returns SIGN_KEY_MISSING and surfa
   }) as typeof fetch;
 
   const okRes = await getMimoUsage(
-    "tp-test",
+    "",
     "xiaomi-tokenplan",
     { mimoCookie: "userId=2; mimo-mi-st_serviceToken=retry-tok" },
     "acc-retry",
@@ -231,7 +231,7 @@ test("getMimoUsage retries once when upstream returns SIGN_KEY_MISSING and surfa
   clearMimoPlatformSignCache();
   const expiredFetch = (async () => new Response("Unauthorized", { status: 401 })) as unknown as typeof fetch;
   const expiredRes = await getMimoUsage(
-    "tp-test",
+    "",
     "xiaomi-tokenplan",
     { mimoCookie: "userId=3; mimo-mi-st_serviceToken=expired" },
     "acc-exp",

@@ -3,6 +3,7 @@ import { models } from "./models.js";
 
 export const metadata: ProviderRegistryItem = {
   quotaOrder: [
+      "Plan Credits",
       "Plan Tokens",
       "Monthly Tokens",
       "Weekly Tokens",
@@ -58,7 +59,7 @@ export const metadata: ProviderRegistryItem = {
     "field": "mimoCookie",
     "label": "MiMo Platform Cookie (Optional)",
     "placeholder": "userId=...; mimo-mi-st_serviceToken=...; mimo-mi-st_slh=...; mimo-mi-st_ph=...",
-    "hint": "Optional: in DevTools on mimo.mi.com/platform/console/plan-manage, copy the Cookie header from any /platform/api/v1/ request (includes userId, mimo-mi-st_serviceToken, mimo-mi-st_slh, mimo-mi-st_ph) to display live Token Plan quota."
+    "hint": "Optional: copy the Cookie header from mimo.mi.com/platform/console/plan-manage to add detailed Token Plan buckets. Official quota is fetched with the API key and does not require this cookie."
   },
   "hasProviderSpecificData": true,
   models

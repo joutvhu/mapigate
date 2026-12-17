@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { XiaomiTokenplanProvider } from "../src/providers/catalog/xiaomi-tokenplan/provider.js";
+import { XiaomiTokenplanProvider } from "../src/providers/runtime/xiaomi-tokenplan/provider.js";
 import { MimoProvider } from "../src/providers/runtime/mimo/provider.js";
 import type { ProviderRequestContext } from "../src/providers/core/types.js";
 
