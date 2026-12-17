@@ -49,6 +49,7 @@ export class ProviderRepository {
       thinkingMode: r.thinking_mode || "auto",
       strategy: r.strategy || null,
       stickyLimit: r.sticky_limit != null ? Number(r.sticky_limit) : 1,
+      clientProfile: r.client_profile || null,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }));
@@ -73,6 +74,7 @@ export class ProviderRepository {
         thinkingMode: r.thinking_mode || "auto",
         strategy: r.strategy || null,
         stickyLimit: r.sticky_limit != null ? Number(r.sticky_limit) : 1,
+        clientProfile: r.client_profile || null,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
       };
@@ -94,6 +96,7 @@ export class ProviderRepository {
     defaultRegion?: string;
     supportedFormats?: Array<{ value: string; label: string } | string>;
     rescueInlineTools?: boolean;
+    clientProfiles?: Array<{ value: string; label: string }>;
     hasProviderSpecificData?: boolean;
     category?: string;
   }) | undefined {
@@ -114,6 +117,7 @@ export class ProviderRepository {
       thinkingMode: reg!.thinkingMode || "auto",
       strategy: null,
       stickyLimit: 1,
+      clientProfile: null,
       noAuth: Boolean(reg?.noAuth),
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -173,6 +177,7 @@ export class ProviderRepository {
       defaultRegion: reg?.defaultRegion,
       supportedFormats: reg?.supportedFormats,
       rescueInlineTools: reg?.rescueInlineTools,
+      clientProfiles: reg?.clientProfiles,
       hasProviderSpecificData: reg?.hasProviderSpecificData,
     };
   }
@@ -183,8 +188,8 @@ export class ProviderRepository {
     const targetId = reg?.id || provider.id;
 
     db.run(
-      `INSERT INTO providers (id, name, base_url, format, is_active, priority, models, custom_headers, proxy_url, thinking_mode, strategy, sticky_limit, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO providers (id, name, base_url, format, is_active, priority, models, custom_headers, proxy_url, thinking_mode, strategy, sticky_limit, client_profile, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          base_url = excluded.base_url,
@@ -197,6 +202,7 @@ export class ProviderRepository {
          thinking_mode = excluded.thinking_mode,
          strategy = excluded.strategy,
          sticky_limit = excluded.sticky_limit,
+         client_profile = excluded.client_profile,
          updated_at = excluded.updated_at`,
       targetId,
       provider.name,
@@ -210,6 +216,7 @@ export class ProviderRepository {
       provider.thinkingMode || "auto",
       provider.strategy || null,
       provider.stickyLimit != null ? provider.stickyLimit : 1,
+      provider.clientProfile || null,
       provider.createdAt ?? Date.now(),
       provider.updatedAt ?? Date.now()
     );
@@ -255,6 +262,7 @@ export class ProviderRepository {
         thinkingMode: defaults?.thinkingMode || reg.thinkingMode || "auto",
         strategy: defaults?.strategy || null,
         stickyLimit: defaults?.stickyLimit != null ? defaults.stickyLimit : 1,
+        clientProfile: defaults?.clientProfile || null,
         createdAt: now,
         updatedAt: now,
       };
@@ -278,6 +286,7 @@ export class ProviderRepository {
       thinkingMode: "auto",
       strategy: null,
       stickyLimit: 1,
+      clientProfile: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -410,6 +419,17 @@ export class ProviderRepository {
       `UPDATE providers SET strategy = ?, sticky_limit = ?, updated_at = ? WHERE id = ?`,
       strategy,
       stickyLimit,
+      Date.now(),
+      provider.id
+    );
+  }
+
+  public static updateProviderClientProfile(id: string, profile: string | null): void {
+    const db = getDatabase();
+    const provider = this.ensureProviderExists(id);
+    db.run(
+      `UPDATE providers SET client_profile = ?, updated_at = ? WHERE id = ?`,
+      profile,
       Date.now(),
       provider.id
     );

@@ -115,6 +115,7 @@ export interface ProviderRegistryItem {
   defaultRegion?: string;
   rescueInlineTools?: boolean;
   supportedFormats?: Array<{ value: string; label: string } | string>;
+  clientProfiles?: Array<{ value: string; label: string }>;
   credentialForm?: "aws" | string;
   apiKeyOptionalWith?: string;
   hasProviderSpecificData?: boolean;

@@ -554,7 +554,7 @@ export async function executeAntigravity(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${creds.accessToken}`,
-    "User-Agent": getAntigravityUserAgent(),
+    "User-Agent": getAntigravityUserAgent(context.provider?.clientProfile),
     Accept: isStreaming ? "text/event-stream" : "application/json",
   };
 

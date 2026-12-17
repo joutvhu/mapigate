@@ -53,10 +53,11 @@ export class AntigravityProvider extends BaseProvider {
   }
 
   public async fetchQuota(context: ProviderUsageContext): Promise<RawProviderQuotaResult> {
+    const clientProfile = ProviderRepository.getProviderById(this.id)?.clientProfile ?? null;
     return await getAntigravityUsage(
       context.account.rawApiKey,
       context.account.providerSpecificData,
-      { force: context.force }
+      { force: context.force, clientProfile }
     );
   }
 
@@ -163,9 +164,10 @@ export class AntigravityProvider extends BaseProvider {
       },
     ];
 
+    const clientProfile = ProviderRepository.getProviderById(this.id)?.clientProfile ?? null;
     const reqHeaders: Record<string, string> = {
       "Content-Type": "application/json",
-      "User-Agent": getAntigravityUserAgent(),
+      "User-Agent": getAntigravityUserAgent(clientProfile),
       Accept: "application/json",
       ...(context.customHeaders || {}),
     };

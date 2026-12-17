@@ -28,6 +28,10 @@ export const metadata: ProviderRegistryItem = {
   ],
   "validateUrl": "",
   "format": "antigravity",
+  "clientProfiles": [
+    { "value": "desktop-hub", "label": "Antigravity Desktop (hub)" },
+    { "value": "antigravity-ide", "label": "Antigravity IDE" }
+  ],
   "defaultHeaders": {
     get "User-Agent"() {
       return getAntigravityUserAgent();

@@ -57,6 +57,8 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
     provider.format || registryItem?.format || "openai"
   );
   const [supportedFormats, setSupportedFormats] = useState<Array<{ value: string; label: string }>>([]);
+  const [clientProfile, setClientProfile] = useState<string | null>(null);
+  const [clientProfiles, setClientProfiles] = useState<Array<{ value: string; label: string }>>([]);
   const [baseUrlOverride, setBaseUrlOverride] = useState(registryItem?.baseUrl || provider.baseUrl || "");
   const [proxyUrl, setProxyUrl] = useState("");
   const [customHeaders, setCustomHeaders] = useState<{ key: string; value: string }[]>([]);
@@ -163,6 +165,13 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
         setThinkingOptions(Array.isArray(data.thinkingOptions) ? data.thinkingOptions : []);
         if (data.strategy !== undefined) {
           setProviderStrategy(data.strategy || null);
+        }
+        if (Array.isArray(data.clientProfiles) && data.clientProfiles.length > 0) {
+          setClientProfiles(data.clientProfiles);
+          setClientProfile(data.clientProfile || data.clientProfiles[0].value);
+        } else {
+          setClientProfiles([]);
+          setClientProfile(data.clientProfile || null);
         }
         if (data.stickyLimit != null) {
           setProviderStickyLimit(String(data.stickyLimit));
@@ -562,6 +571,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
                 stickyLimit: providerStrategy === "round-robin" ? Number(providerStickyLimit) || 1 : null,
               }
             : {}),
+          ...(clientProfiles.length > 0 ? { clientProfile } : {}),
           models,
         }),
       });
@@ -1318,6 +1328,27 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
               options={supportedFormats}
               className="w-full"
               triggerClassName="font-mono text-xs"
+            />
+          </div>
+        )}
+
+        {/* Client Profile selector: which real client this provider impersonates */}
+        {clientProfiles.length > 0 && (
+          <div className="pt-3 border-t border-[#1E293B]">
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-slate-400 font-semibold text-xs">
+                Client Profile
+              </label>
+              <span className="text-[11px] text-slate-500">
+                Which real client you use
+              </span>
+            </div>
+            <Select
+              value={clientProfile || clientProfiles[0].value}
+              onChange={setClientProfile}
+              options={clientProfiles}
+              className="w-full"
+              triggerClassName="text-xs"
             />
           </div>
         )}

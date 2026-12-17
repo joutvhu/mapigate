@@ -619,6 +619,16 @@ providerRouter.put("/:id/strategy", (req, res) => {
   res.json({ success: true, strategy: strat, stickyLimit: sticky });
 });
 
+// PUT client profile (which real Antigravity client the provider impersonates)
+providerRouter.put("/:id/client-profile", (req, res) => {
+  const { clientProfile } = req.body;
+  const profile = clientProfile || null;
+  const reg = getRegistryProvider(req.params.id);
+  const targetId = reg ? reg.id : req.params.id;
+  ProviderRepository.updateProviderClientProfile(targetId, profile);
+  res.json({ success: true, clientProfile: profile });
+});
+
 // GET all providers with account counts
 providerRouter.get("/", (_req, res) => {
   const providers = ProviderRepository.getAllProviders().filter(
@@ -673,6 +683,7 @@ providerRouter.post("/", (req, res) => {
     thinkingMode: body.thinkingMode || existing?.thinkingMode || "auto",
     strategy: body.strategy !== undefined ? (body.strategy || null) : (existing?.strategy || null),
     stickyLimit: body.stickyLimit !== undefined ? (body.stickyLimit != null ? Number(body.stickyLimit) : 1) : (existing?.stickyLimit ?? 1),
+    clientProfile: body.clientProfile !== undefined ? (body.clientProfile || null) : (existing?.clientProfile ?? null),
     createdAt: existing?.createdAt || body.createdAt || now,
     updatedAt: now,
   };

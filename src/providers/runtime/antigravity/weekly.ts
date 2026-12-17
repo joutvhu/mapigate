@@ -95,9 +95,10 @@ export function parseWeeklyQuotaSummary(data: any): Record<string, RawQuotaBucke
 export async function fetchAntigravityWeeklyQuota(
   accessToken: string,
   projectId?: string | null,
-  options?: { fetchFn?: typeof fetch; force?: boolean }
+  options?: { fetchFn?: typeof fetch; force?: boolean; clientProfile?: string | null }
 ): Promise<Record<string, RawQuotaBucket>> {
   const fetchFn = (options?.fetchFn as any) || fetchWithDnsBypass;
+  const clientProfile = options?.clientProfile ?? null;
   const key = cacheKey(accessToken, projectId);
 
   if (!options?.force) {
@@ -114,7 +115,7 @@ export async function fetchAntigravityWeeklyQuota(
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
-          "User-Agent": getAntigravityUserAgent(),
+          "User-Agent": getAntigravityUserAgent(clientProfile),
           "Content-Type": "application/json",
         },
         body: JSON.stringify({

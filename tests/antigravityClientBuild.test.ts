@@ -110,8 +110,8 @@ describe("Antigravity client build identity (version/CL SSOT)", () => {
 
     // Under MAPIGATE_TEST/NODE_ENV=test auto-detection is skipped -> documented fallback.
     const fallbackBuild = getAntigravityClientBuild();
-    assert.equal(FALLBACK_ANTIGRAVITY_IDE_VERSION, "2.40.1");
-    assert.equal(FALLBACK_ANTIGRAVITY_CHANGELIST, "1044234510");
+    assert.equal(FALLBACK_ANTIGRAVITY_IDE_VERSION, "2.41.1");
+    assert.equal(FALLBACK_ANTIGRAVITY_CHANGELIST, "1044616450");
     assert.equal(fallbackBuild.version, FALLBACK_ANTIGRAVITY_IDE_VERSION);
     assert.equal(fallbackBuild.cl, FALLBACK_ANTIGRAVITY_CHANGELIST);
     assert.equal(fallbackBuild.source, "fallback");

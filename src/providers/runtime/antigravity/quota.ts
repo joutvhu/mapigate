@@ -15,14 +15,15 @@ export * from "./weekly.js";
 
 export async function getAntigravitySubscriptionInfo(
   accessToken: string,
-  fetchFn: typeof fetch = fetchWithDnsBypass as any
+  fetchFn: typeof fetch = fetchWithDnsBypass as any,
+  clientProfile?: string | null
 ): Promise<any> {
   try {
     const response = await fetchFn(ANTIGRAVITY_LOAD_PROJECT_URL, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${accessToken}`,
-        "User-Agent": getAntigravityUserAgent(),
+        "User-Agent": getAntigravityUserAgent(clientProfile),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ metadata: CLIENT_METADATA, mode: 1 }),
@@ -41,15 +42,16 @@ export async function getAntigravitySubscriptionInfo(
 export async function getAntigravityUsage(
   accessToken: string,
   providerSpecificData?: Record<string, any>,
-  options?: { fetchFn?: typeof fetch; force?: boolean }
+  options?: { fetchFn?: typeof fetch; force?: boolean; clientProfile?: string | null }
 ): Promise<RawProviderQuotaResult> {
   const fetchFn = (options?.fetchFn as any) || fetchWithDnsBypass;
+  const clientProfile = options?.clientProfile ?? null;
   if (!accessToken) {
     return { plan: "Free", message: "Antigravity access token not available." };
   }
 
   try {
-    const subscriptionInfo = await getAntigravitySubscriptionInfo(accessToken, fetchFn);
+    const subscriptionInfo = await getAntigravitySubscriptionInfo(accessToken, fetchFn, clientProfile);
     if (subscriptionInfo?._errorStatus === 401) {
       return {
         plan: "Free",
@@ -81,7 +83,7 @@ export async function getAntigravityUsage(
           method: "POST",
           headers: {
             Authorization: `Bearer ${accessToken}`,
-            "User-Agent": getAntigravityUserAgent(),
+            "User-Agent": getAntigravityUserAgent(clientProfile),
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ ...(projectId ? { project: projectId } : {}) }),

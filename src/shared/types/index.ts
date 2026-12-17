@@ -14,6 +14,7 @@ export interface ProviderConfig {
   thinkingMode?: string;
   strategy?: string | null;
   stickyLimit?: number | null;
+  clientProfile?: string | null;
   credentialForm?: string;
   noAuth?: boolean;
   authType?: "api-key" | "none" | "oauth" | string;

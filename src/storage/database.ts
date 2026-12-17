@@ -236,6 +236,7 @@ function initSchema(db: DatabaseDriver) {
       thinking_mode TEXT NOT NULL DEFAULT 'auto',
       strategy TEXT,
       sticky_limit INTEGER,
+      client_profile TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -401,6 +402,9 @@ function initSchema(db: DatabaseDriver) {
     }
     if (!colNames.has("sticky_limit")) {
       db.exec("ALTER TABLE providers ADD COLUMN sticky_limit INTEGER");
+    }
+    if (!colNames.has("client_profile")) {
+      db.exec("ALTER TABLE providers ADD COLUMN client_profile TEXT");
     }
   } catch {
     // Fail-open

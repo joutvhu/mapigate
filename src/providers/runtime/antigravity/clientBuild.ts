@@ -11,29 +11,75 @@ function getNodeBuiltin<T>(specifier: string): T | null {
 }
 
 /**
- * Antigravity client build identity (IDE version + Google Piper changelist) — single source of truth.
+ * Antigravity client build identity (version + Google Piper changelist) — single source of truth.
  *
- * HARD CONSTRAINT: version/CL must derive from the real installed client or from configuration.
- * Never invent values. The fallback constants below are the exact values verified from the local
- * install (findings report `.agents/tasks/antigravity-request-investigation/findings.md` §1.1).
+ * The user declares WHICH real Antigravity client they actually run. Each client is one
+ * "client profile" and its whole fingerprint — version, changelist, detection source, and the
+ * documented fallback pair — is resolved as ONE atomic unit keyed by the selected profile. A
+ * version from one profile can never be paired with a cl/fallback from the other.
  *
- * Resolution order (detection is lazy and memoized):
+ *  - `desktop-hub` (DEFAULT): the Antigravity Desktop install. Version comes from
+ *    `<install>/resources/app.asar` package.json; cl comes from
+ *    `<install>/resources/bin/language_server.exe --stamp`.
+ *  - `antigravity-ide`: the Antigravity IDE install. Version comes from
+ *    `~/.gemini/bin/agy.version.json`; cl comes from the Go build-info `cl/<digits>` string
+ *    (`agy.exe` has no `--stamp` flag).
+ *
+ * HARD CONSTRAINT: version/cl must derive from the real installed client or from configuration.
+ * Never invent values. The per-profile fallback pairs below are the exact values verified from
+ * the real installs (`.agents/tasks/antigravity-client-profile/generation-ua-finding.md`).
+ *
+ * BOTH profiles emit the identical hub User-Agent template (verified in the finding); profiles
+ * differ ONLY in the (version, cl) pair and the detection source — never in the UA template.
+ *
+ * Resolution order (detection is lazy and memoized per profile):
  * 1. Config env `MAPIGATE_ANTIGRAVITY_CLIENT_VERSION` / `MAPIGATE_ANTIGRAVITY_CLIENT_CL`
  *    (`MAPIGATE_ANTIGRAVITY_CLIENT_PATH` points at the install root used for detection).
- * 2. Detection from the installed client: version from `<install>/resources/app.asar`
- *    package.json, CL from `<install>/resources/bin/language_server.exe --stamp`
- *    (fallback candidate `%USERPROFILE%\.gemini\bin\agy.exe --stamp`).
- * 3. The documented fallback constants below.
+ * 2. Detection from the installed client for the selected profile (sources above).
+ * 3. The selected profile's documented fallback pair.
  *
- * This module only declares the real client's build identity for protocol-correct
- * `User-Agent` headers. Protocol correctness does not make the raw-proxy architecture
- * ToS-compliant (Google Antigravity Additional Terms prohibit using Antigravity
- * OAuth/entitlements outside the official runtime).
+ * The active profile is selected by (in precedence order): the explicit `profile?` argument, the
+ * `MAPIGATE_ANTIGRAVITY_CLIENT_PROFILE` env override, then the stored provider setting passed as
+ * the explicit argument, then the default `desktop-hub`. Per the module's env-first convention the
+ * env override wins over an explicit argument.
  */
-export const FALLBACK_ANTIGRAVITY_IDE_VERSION = "2.40.1";
-export const FALLBACK_ANTIGRAVITY_CHANGELIST = "1044234510";
+
+export type AntigravityClientProfile = "desktop-hub" | "antigravity-ide";
+
+export const DEFAULT_ANTIGRAVITY_CLIENT_PROFILE: AntigravityClientProfile = "desktop-hub";
+
+interface AntigravityProfileSpec {
+  /** Documented fallback version for this profile's real install. */
+  fallbackVersion: string;
+  /** Documented fallback changelist for this profile's real install. */
+  fallbackCl: string;
+}
+
+/**
+ * Per-profile fingerprint record. Every field a profile needs (fallback pair + detection sources)
+ * lives under the SAME key, so pairing a version from one profile with a cl/fallback from the
+ * other is structurally impossible.
+ */
+const PROFILES: Record<AntigravityClientProfile, AntigravityProfileSpec> = {
+  "desktop-hub": {
+    fallbackVersion: "2.41.1",
+    fallbackCl: "1044616450",
+  },
+  "antigravity-ide": {
+    fallbackVersion: "1.6.0",
+    fallbackCl: "1042562424",
+  },
+};
+
+/**
+ * Back-compat exports aliased to the DEFAULT (`desktop-hub`) profile's fallback pair. Kept so
+ * existing callers/tests keep compiling; new code should resolve via the profile-aware getters.
+ */
+export const FALLBACK_ANTIGRAVITY_IDE_VERSION = PROFILES[DEFAULT_ANTIGRAVITY_CLIENT_PROFILE].fallbackVersion;
+export const FALLBACK_ANTIGRAVITY_CHANGELIST = PROFILES[DEFAULT_ANTIGRAVITY_CLIENT_PROFILE].fallbackCl;
 
 export interface AntigravityClientBuild {
+  profile: AntigravityClientProfile;
   version: string;
   cl: string;
   source: "config" | "detected" | "fallback";
@@ -125,6 +171,29 @@ export function parseStampCl(stamp: string): string | null {
   return match?.[1] || null;
 }
 
+/**
+ * Pure parser for the IDE's per-user `~/.gemini/bin/agy.version.json` file. Returns the `version`
+ * string or null for anything unparseable. Fail-open by design.
+ */
+export function parseAgyVersionJson(text: string): string | null {
+  try {
+    const parsed = JSON.parse(String(text || "")) as { version?: unknown };
+    const version = typeof parsed?.version === "string" ? parsed.version.trim() : "";
+    return version || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure parser for the Go build-info changelist literal (`cl/<digits>`) embedded in `agy.exe`,
+ * used by the IDE profile because `agy.exe` has no `--stamp` flag. Returns the digits or null.
+ */
+export function parseGoBuildInfoCl(text: string): string | null {
+  const match = /\bcl\/(\d+)\b/.exec(String(text || ""));
+  return match?.[1] || null;
+}
+
 function readAsarPackageJsonVersionFromFile(filePath: string): string | null {
   const fs = getNodeBuiltin<NodeFs>("node:fs");
   if (!fs) return null;
@@ -161,7 +230,8 @@ function isAutoDetectionDisabled(): boolean {
   return env.MAPIGATE_TEST === "1" || env.NODE_ENV === "test";
 }
 
-function candidateInstallRoots(): string[] {
+/** Install roots probed for the DESKTOP (`desktop-hub`) profile. */
+function desktopInstallRoots(): string[] {
   const path = getNodeBuiltin<NodePath>("node:path");
   if (!path) return [];
   const env = typeof process !== "undefined" && process.env ? process.env : {};
@@ -170,9 +240,33 @@ function candidateInstallRoots(): string[] {
   if (configured) roots.push(configured);
   const localAppData = env.LOCALAPPDATA || "";
   if (localAppData) roots.push(path.join(localAppData, "Programs", "antigravity"));
+  return roots.filter((root, idx) => root && roots.indexOf(root) === idx);
+}
+
+/** Install roots probed for the IDE (`antigravity-ide`) profile. */
+function ideInstallRoots(): string[] {
+  const path = getNodeBuiltin<NodePath>("node:path");
+  if (!path) return [];
+  const env = typeof process !== "undefined" && process.env ? process.env : {};
+  const roots: string[] = [];
+  const configured = (env.MAPIGATE_ANTIGRAVITY_CLIENT_PATH || "").trim();
+  if (configured) roots.push(configured);
   const programFiles = env.ProgramW6432 || env.ProgramFiles || "";
   if (programFiles) roots.push(path.join(programFiles, "Antigravity", "Antigravity IDE"));
   return roots.filter((root, idx) => root && roots.indexOf(root) === idx);
+}
+
+function readFileText(filePath: string, maxBytes: number): string | null {
+  const fs = getNodeBuiltin<NodeFs>("node:fs");
+  if (!fs) return null;
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > maxBytes) return null;
+    return fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
 }
 
 function readStampCl(exePath: string): string | null {
@@ -192,26 +286,73 @@ function readStampCl(exePath: string): string | null {
   }
 }
 
-/** Lazy, memoized detection of the real installed client (skipped under MAPIGATE_TEST/NODE_ENV=test). */
-function detectClientBuild(): { version: string; cl: string } | null {
+/** Reads the IDE CLI version from `~/.gemini/bin/agy.version.json`. */
+function readAgyVersion(): string | null {
   const os = getNodeBuiltin<NodeOs>("node:os");
   const path = getNodeBuiltin<NodePath>("node:path");
   if (!os || !path) return null;
+  const file = path.join(os.homedir(), ".gemini", "bin", "agy.version.json");
+  const text = readFileText(file, 1024 * 1024);
+  return text ? parseAgyVersionJson(text) : null;
+}
+
+/** Scans `agy.exe` for the Go build-info `cl/<digits>` literal (agy.exe has no --stamp). */
+function readAgyBuildInfoCl(): string | null {
+  const os = getNodeBuiltin<NodeOs>("node:os");
+  const path = getNodeBuiltin<NodePath>("node:path");
+  const fs = getNodeBuiltin<NodeFs>("node:fs");
+  if (!os || !path || !fs) return null;
+  try {
+    const exe = path.join(os.homedir(), ".gemini", "bin", "agy.exe");
+    if (!fs.existsSync(exe)) return null;
+    const buf = fs.readFileSync(exe);
+    const text = buf.toString("latin1");
+    return parseGoBuildInfoCl(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lazy detection of the real installed client for the given profile. Reads ONLY that profile's
+ * sources, so detection can never produce a cross-install mix. Skipped under
+ * MAPIGATE_TEST/NODE_ENV=test. Fail-open: returns null on any error.
+ */
+function detectClientBuild(profile: AntigravityClientProfile): { version: string; cl: string } | null {
+  if (isAutoDetectionDisabled()) return null;
+  const path = getNodeBuiltin<NodePath>("node:path");
+  if (!path) return null;
   let version: string | null = null;
   let cl: string | null = null;
-  if (isAutoDetectionDisabled()) return null;
   try {
-    for (const root of candidateInstallRoots()) {
-      if (!version) {
-        version = readAsarPackageJsonVersionFromFile(path.join(root, "resources", "app.asar"));
+    if (profile === "desktop-hub") {
+      for (const root of desktopInstallRoots()) {
+        if (!version) {
+          version = readAsarPackageJsonVersionFromFile(path.join(root, "resources", "app.asar"));
+        }
+        if (!cl) {
+          cl = readStampCl(path.join(root, "resources", "bin", "language_server.exe"));
+        }
+        if (version && cl) break;
       }
-      if (!cl) {
-        cl = readStampCl(path.join(root, "resources", "bin", "language_server.exe"));
+    } else {
+      version = readAgyVersion();
+      cl = readAgyBuildInfoCl();
+      if (!version || !cl) {
+        // Unpacked IDE layout exposes the shell version via resources/app/package.json.
+        const fs = getNodeBuiltin<NodeFs>("node:fs");
+        if (fs && !version) {
+          for (const root of ideInstallRoots()) {
+            const pkg = path.join(root, "resources", "app", "package.json");
+            const text = readFileText(pkg, 1024 * 1024);
+            const shellVersion = text ? packageJsonVersionFromText(text) : null;
+            if (shellVersion) {
+              version = shellVersion;
+              break;
+            }
+          }
+        }
       }
-      if (version && cl) break;
-    }
-    if (!cl) {
-      cl = readStampCl(path.join(os.homedir(), ".gemini", "bin", "agy.exe"));
     }
   } catch {
     return null;
@@ -219,47 +360,73 @@ function detectClientBuild(): { version: string; cl: string } | null {
   return version || cl ? { version: version || "", cl: cl || "" } : null;
 }
 
-let cachedDetection: { version: string; cl: string } | null | undefined;
+const cachedDetection = new Map<AntigravityClientProfile, { version: string; cl: string } | null>();
 
-function getDetectedBuild(): { version: string; cl: string } | null {
-  if (cachedDetection === undefined) {
-    cachedDetection = detectClientBuild();
+function getDetectedBuild(profile: AntigravityClientProfile): { version: string; cl: string } | null {
+  if (!cachedDetection.has(profile)) {
+    cachedDetection.set(profile, detectClientBuild(profile));
   }
-  return cachedDetection;
+  return cachedDetection.get(profile) ?? null;
 }
 
-export function getAntigravityClientBuild(): AntigravityClientBuild {
+function isValidProfile(value: unknown): value is AntigravityClientProfile {
+  return value === "desktop-hub" || value === "antigravity-ide";
+}
+
+/**
+ * Resolves the active client profile. Precedence (env-first, matching this module's convention):
+ * `MAPIGATE_ANTIGRAVITY_CLIENT_PROFILE` env override > explicit `profile` argument (the stored
+ * provider setting is passed here) > default `desktop-hub`. Invalid values fall through.
+ */
+export function resolveClientProfile(explicit?: string | null): AntigravityClientProfile {
+  const env = typeof process !== "undefined" && process.env ? process.env : {};
+  const envProfile = (env.MAPIGATE_ANTIGRAVITY_CLIENT_PROFILE || "").trim();
+  if (isValidProfile(envProfile)) return envProfile;
+  if (isValidProfile(explicit)) return explicit;
+  return DEFAULT_ANTIGRAVITY_CLIENT_PROFILE;
+}
+
+/**
+ * Resolves the full client build (version + cl) for the selected profile as one atomic unit.
+ * The fallback pair is ALWAYS the selected profile's own pair, never the other profile's values.
+ */
+export function getAntigravityClientBuild(profile?: string | null): AntigravityClientBuild {
+  const active = resolveClientProfile(profile);
+  const spec = PROFILES[active];
   const env = typeof process !== "undefined" && process.env ? process.env : {};
   const envVersion = (env.MAPIGATE_ANTIGRAVITY_CLIENT_VERSION || "").trim();
   const envCl = (env.MAPIGATE_ANTIGRAVITY_CLIENT_CL || "").trim();
-  const detected = getDetectedBuild();
+  const detected = getDetectedBuild(active);
   if (envVersion || envCl) {
     return {
-      version: envVersion || detected?.version || FALLBACK_ANTIGRAVITY_IDE_VERSION,
-      cl: envCl || detected?.cl || FALLBACK_ANTIGRAVITY_CHANGELIST,
+      profile: active,
+      version: envVersion || detected?.version || spec.fallbackVersion,
+      cl: envCl || detected?.cl || spec.fallbackCl,
       source: "config",
     };
   }
   if (detected?.version || detected?.cl) {
     return {
-      version: detected.version || FALLBACK_ANTIGRAVITY_IDE_VERSION,
-      cl: detected.cl || FALLBACK_ANTIGRAVITY_CHANGELIST,
+      profile: active,
+      version: detected.version || spec.fallbackVersion,
+      cl: detected.cl || spec.fallbackCl,
       source: "detected",
     };
   }
   return {
-    version: FALLBACK_ANTIGRAVITY_IDE_VERSION,
-    cl: FALLBACK_ANTIGRAVITY_CHANGELIST,
+    profile: active,
+    version: spec.fallbackVersion,
+    cl: spec.fallbackCl,
     source: "fallback",
   };
 }
 
 /**
- * User-Agent matching the Go `codeassistclient.userAgent` format:
+ * User-Agent matching the Go `codeassistclient.userAgent` format (identical for both profiles):
  * `antigravity/hub/<version> (os_type=<os>; arch=<arch>; cl=<cl>; auth_method=oauth)`
  */
-export function getAntigravityUserAgent(): string {
-  const { version, cl } = getAntigravityClientBuild();
+export function getAntigravityUserAgent(profile?: string | null): string {
+  const { version, cl } = getAntigravityClientBuild(profile);
   const osName = typeof process !== "undefined" && process.platform ? process.platform : "win32";
   const arch = typeof process !== "undefined" && process.arch ? process.arch : "x64";
   const osType = osName === "win32" ? "windows" : osName;
