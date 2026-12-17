@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateCostFromTokens,
+  calculateKiroCreditCost,
   getPricingForModel,
   isFreeModel,
   formatCost,
@@ -543,6 +544,28 @@ test("pricing - calculates token cost accurately with caching and reasoning tier
   );
   // 200k * 6.00/1M + 100k * 18.00/1M = 1.20 + 1.80 = 3.00
   assert.equal(grok47FastLongCost, 3.0);
+});
+
+test("pricing - prices Kiro Auto below the unknown-model fallback", () => {
+  for (const id of ["auto", "kiro/auto", "Auto-(Kiro-Agent)"]) {
+    const pricing = getPricingForModel("kiro", id);
+    assert.ok(pricing);
+    assert.equal(pricing.input, 0.55);
+    assert.equal(pricing.output, 2.2);
+    assert.equal(pricing.cached, 0.055);
+    assert.equal(pricing.cache_creation, 0.55);
+  }
+
+  // 800k fresh + 200k cached input, 100k output
+  // 800k * 0.55/1M + 200k * 0.055/1M + 100k * 2.20/1M = 0.44 + 0.011 + 0.22 = 0.671
+  const cost = calculateCostFromTokens(
+    { promptTokens: 1_000_000, cachedTokens: 200_000, completionTokens: 100_000 },
+    "auto",
+    "kiro"
+  );
+  assert.equal(cost, 0.671);
+  assert.equal(calculateKiroCreditCost(1.25), 0.05);
+  assert.equal(calculateKiroCreditCost(-1), 0);
 });
 
 test("usageRepo - tracks and clears active pending requests", () => {

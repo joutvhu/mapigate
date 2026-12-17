@@ -230,6 +230,11 @@ export const MODEL_PRICING: Record<string, ModelPricingRates> = {
   "gemini-embedding-2":           { input: 0.20,  output: 0,     cached: 0,     reasoning: 0,      cache_creation: 0     },
   "gemini-embedding-001":         { input: 0.15,  output: 0,     cached: 0,     reasoning: 0,      cache_creation: 0     },
 
+  // === Kiro Auto ===
+  // Estimated credit-equivalent rate. Kiro does not publish a token price for Auto;
+  // a reported metering credit count is converted separately and overrides this rate.
+  "auto":                            { input: 0.55, output: 2.20, cached: 0.055, reasoning: 2.20, cache_creation: 0.55 },
+
   // === DeepSeek ===
   "deepseek-chat":                { input: 0.14,  output: 0.28,  cached: 0.014, reasoning: 0.28,   cache_creation: 0.14  },
   "deepseek-reasoner":            { input: 0.55,  output: 2.19,  cached: 0.14,  reasoning: 2.19,   cache_creation: 0.55  },
@@ -404,6 +409,7 @@ export const PATTERN_PRICING: Array<{ pattern: RegExp; pricing: ModelPricingRate
   { pattern: /qwen.*plus/i,                pricing: { input: 0.40,  output: 1.20,  cached: 0.10,  reasoning: 1.20,   cache_creation: 0.40  } },
   { pattern: /qwen.*coder.*7b/i,           pricing: { input: 0.03,  output: 0.10,  cached: 0.005, reasoning: 0.10,   cache_creation: 0.03  } },
   { pattern: /qwen/i,                      pricing: { input: 0.40,  output: 1.20,  cached: 0.10,  reasoning: 1.20,   cache_creation: 0.40  } },
+  { pattern: /(?:^|[/.:_-])auto(?:$|[/.:_-])/i, pricing: { input: 0.55, output: 2.20, cached: 0.055, reasoning: 2.20, cache_creation: 0.55 } },
 ];
 
 // Normalized index of model pricing for fast O(1) dot/dash lookups
@@ -447,6 +453,13 @@ export function getPricingForModel(provider?: string, model?: string): ModelPric
 
   // Default fallback for unknown model: reasonable standard rate
   return { input: 1.00, output: 4.00, cached: 0.20, cache_creation: 1.00 };
+}
+
+export const KIRO_ADD_ON_USD_PER_CREDIT = 0.04;
+
+export function calculateKiroCreditCost(credits: number, usdPerCredit = KIRO_ADD_ON_USD_PER_CREDIT): number {
+  if (!Number.isFinite(credits) || credits < 0 || !Number.isFinite(usdPerCredit) || usdPerCredit < 0) return 0;
+  return Number((credits * usdPerCredit).toFixed(6));
 }
 
 export function calculateCostFromTokens(

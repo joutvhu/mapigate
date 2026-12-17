@@ -1,7 +1,7 @@
 import { LogRepository } from "../../storage/repositories/logRepo.js";
 import { RequestDetailsRepository } from "../../storage/repositories/requestDetailsRepo.js";
 import { UsageRepository } from "../../storage/repositories/usageRepo.js";
-import { calculateCostFromTokens } from "../../core/usage/pricing.js";
+import { calculateCostFromTokens, calculateKiroCreditCost } from "../../core/usage/pricing.js";
 import { appendStructuredLog } from "../utils/consoleLogBuffer.js";
 
 export interface LogSuccessOptions {
@@ -21,6 +21,7 @@ export interface LogSuccessOptions {
   cachedTokens: number;
   cacheCreationTokens: number;
   reasoningTokens: number;
+  credits?: number;
   tokensSavedByRtk: number;
   ttftMs?: number;
   is1mContext?: boolean;
@@ -68,6 +69,7 @@ export class ResponseLogger {
       cachedTokens,
       cacheCreationTokens,
       reasoningTokens,
+      credits,
       tokensSavedByRtk,
       ttftMs,
       is1mContext,
@@ -78,7 +80,9 @@ export class ResponseLogger {
       clientResponse,
     } = options;
 
-    const calculatedCost = calculateCostFromTokens(
+    const calculatedCost = providerId === "kiro" && typeof credits === "number"
+      ? calculateKiroCreditCost(credits)
+      : calculateCostFromTokens(
       {
         promptTokens,
         completionTokens,

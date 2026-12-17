@@ -8,6 +8,7 @@ import {
   convertOpenAiResponseToResponsesApi,
 } from "../../../core/adapters/responsesAdapter.js";
 import { decodeEventStreamChunk } from "../bedrock/eventStream.js";
+import { applyKiroEventUsage, emptyKiroUsage } from "./usage.js";
 import { extractTokenFromAccount } from "../../core/base/tokenExtractor.js";
 import { buildKiroPayload } from "./converter.js";
 import { buildKiroServiceEndpoint, normalizeKiroUpstreamModelId } from "./models.js";
@@ -248,6 +249,7 @@ export async function executeKiro(
     const anthropicState = clientFormat === "anthropic" ? AnthropicAdapter.createStreamState(`msg_${requestId}`) : undefined;
 
     let fullText = "";
+    const usage = emptyKiroUsage(context.rtkStats?.compressedTokens || 0);
     let clientDisconnected = false;
     const bufferedTools = new Map<string, BufferedToolCall>();
     let sawToolUse = false;
@@ -352,6 +354,7 @@ export async function executeKiro(
 
           const eventType = frame.headers[":event-type"] || frame.headers["event-type"] || "";
           const payload = frame.payload || {};
+          applyKiroEventUsage(usage, eventType, payload);
 
           let deltaText: string | null = null;
           let deltaReasoning: string | null = null;
@@ -440,9 +443,8 @@ export async function executeKiro(
       }
 
       const durationMs = Date.now() - startTime;
-      const charCount = fullText.length;
-      const completionTokens = Math.ceil(charCount / 4);
-      const promptTokens = context.rtkStats?.compressedTokens || 0;
+      if (!usage.completionTokens) usage.completionTokens = Math.ceil(fullText.length / 4);
+      const { promptTokens, completionTokens, cachedTokens, cacheCreationTokens, reasoningTokens } = usage;
       const calculatedCost = ResponseLogger.logSuccess({
         requestId,
         startTime,
@@ -457,9 +459,10 @@ export async function executeKiro(
         apiKeyName: context.apiKeyName,
         promptTokens,
         completionTokens,
-        cachedTokens: 0,
-        cacheCreationTokens: 0,
-        reasoningTokens: 0,
+        cachedTokens,
+        cacheCreationTokens,
+        reasoningTokens,
+        credits: usage.credits,
         tokensSavedByRtk: context.rtkStats?.tokensSaved || 0,
         is1mContext: context.is1mContext,
         requestHeaders: req.headers as Record<string, string>,
@@ -505,6 +508,7 @@ export async function executeKiro(
   }
 
   let fullContent = "";
+  const usage = emptyKiroUsage(context.rtkStats?.compressedTokens || 0);
   let residualBuffer: any = new Uint8Array(0);
   const bufferedTools = new Map<string, BufferedToolCall>();
   let lastToolId = "";
@@ -520,6 +524,7 @@ export async function executeKiro(
     for (const frame of frames) {
       const eventType = frame.headers[":event-type"] || frame.headers["event-type"] || "";
       const payload = frame.payload || {};
+      applyKiroEventUsage(usage, eventType, payload);
       if (eventType === "assistantResponseEvent" || payload.content) {
         fullContent += payload.content || "";
       } else if (eventType === "toolUseEvent") {
@@ -583,8 +588,8 @@ export async function executeKiro(
   }
 
   const durationMs = Date.now() - startTime;
-  const completionTokens = Math.ceil((fullContent || "").length / 4);
-  const promptTokens = context.rtkStats?.compressedTokens || 0;
+  if (!usage.completionTokens) usage.completionTokens = Math.ceil((fullContent || "").length / 4);
+  const { promptTokens, completionTokens, cachedTokens, cacheCreationTokens, reasoningTokens } = usage;
   const calculatedCost = ResponseLogger.logSuccess({
     requestId,
     startTime,
@@ -599,9 +604,10 @@ export async function executeKiro(
     apiKeyName: context.apiKeyName,
     promptTokens,
     completionTokens,
-    cachedTokens: 0,
-    cacheCreationTokens: 0,
-    reasoningTokens: 0,
+    cachedTokens,
+    cacheCreationTokens,
+    reasoningTokens,
+    credits: usage.credits,
     tokensSavedByRtk: context.rtkStats?.tokensSaved || 0,
     is1mContext: context.is1mContext,
     requestHeaders: req.headers as Record<string, string>,

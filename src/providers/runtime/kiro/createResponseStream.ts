@@ -3,6 +3,7 @@ import { AnthropicAdapter } from "../../../core/adapters/anthropicAdapter.js";
 import { ResponseLogger } from "../../../server/proxy/responseLogger.js";
 import { logger, LogSymbol, formatDoneLine } from "../../../shared/logger.js";
 import { mapKiroCreateResponseError } from "./createResponseConverter.js";
+import { emptyKiroUsage, readKiroResponseUsage } from "./usage.js";
 
 export interface StreamKiroCreateResponseParams {
   upstreamRes: globalThis.Response;
@@ -29,8 +30,7 @@ export async function streamKiroCreateResponse(
   let buffer = "";
   let fullText = "";
   let fullReasoning = "";
-  let promptTokens = context.rtkStats?.compressedTokens || 0;
-  let completionTokens = 0;
+  const usage = emptyKiroUsage(context.rtkStats?.compressedTokens || 0);
   let sawToolUse = false;
   let sawRefusalDelta = false;
   let hasOutputContent = false;
@@ -336,11 +336,7 @@ export async function streamKiroCreateResponse(
         }
       }
     } else if (evType === "response.completed" || evType === "response.incomplete") {
-      const u = ev.response?.usage;
-      if (u) {
-        if (typeof u.input_tokens === "number") promptTokens = u.input_tokens;
-        if (typeof u.output_tokens === "number") completionTokens = u.output_tokens;
-      }
+      Object.assign(usage, readKiroResponseUsage(ev.response, usage.promptTokens));
       if (evType === "response.incomplete") {
         const reason = ev.response?.incomplete_details?.reason;
         terminalFinishReason = reason === "content_filter" ? "content_filter" : "length";
@@ -381,7 +377,7 @@ export async function streamKiroCreateResponse(
       if (errResult) return errResult;
     }
 
-    if (!clientDisconnected && !hasOutputContent && !sawToolUse && completionTokens === 0) {
+    if (!clientDisconnected && !hasOutputContent && !sawToolUse && usage.completionTokens === 0) {
       if (headersCommitted && !res?.writableEnded && !res?.destroyed) {
         res.end();
       }
@@ -428,9 +424,10 @@ export async function streamKiroCreateResponse(
   }
 
   const durationMs = Date.now() - startTime;
-  if (!completionTokens) {
-    completionTokens = Math.ceil((fullText.length + fullReasoning.length) / 4);
+  if (!usage.completionTokens) {
+    usage.completionTokens = Math.ceil((fullText.length + fullReasoning.length) / 4);
   }
+  const { promptTokens, completionTokens, cachedTokens, cacheCreationTokens, reasoningTokens } = usage;
   const calculatedCost = ResponseLogger.logSuccess({
     requestId,
     startTime,
@@ -445,9 +442,10 @@ export async function streamKiroCreateResponse(
     apiKeyName: context.apiKeyName,
     promptTokens,
     completionTokens,
-    cachedTokens: 0,
-    cacheCreationTokens: 0,
-    reasoningTokens: 0,
+    cachedTokens,
+    cacheCreationTokens,
+    reasoningTokens,
+    credits: usage.credits,
     tokensSavedByRtk: context.rtkStats?.tokensSaved || 0,
     is1mContext: context.is1mContext,
     requestHeaders: req?.headers as Record<string, string>,
