@@ -55,7 +55,7 @@ export async function refreshGoogleOAuthToken(
   }
 }
 
-export async function loadCodeAssist(accessToken: string): Promise<{ projectId: string; tierId: string }> {
+export async function loadCodeAssist(accessToken: string, clientProfile?: string | null): Promise<{ projectId: string; tierId: string }> {
   let projectId = "";
   let tierId = "legacy-tier";
   try {
@@ -64,7 +64,7 @@ export async function loadCodeAssist(accessToken: string): Promise<{ projectId: 
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
-        "User-Agent": getAntigravityUserAgent(),
+        "User-Agent": getAntigravityUserAgent(clientProfile),
       },
       body: JSON.stringify({ metadata: { ideType: 9, platform: getPlatformEnum(), pluginType: 2 } }),
     });
@@ -84,11 +84,11 @@ export async function loadCodeAssist(accessToken: string): Promise<{ projectId: 
   return { projectId, tierId };
 }
 
-export function onboardUser(accessToken: string, tierId: string): void {
+export function onboardUser(accessToken: string, tierId: string, clientProfile?: string | null): void {
   const headers = {
     Authorization: `Bearer ${accessToken}`,
     "Content-Type": "application/json",
-    "User-Agent": getAntigravityUserAgent(),
+    "User-Agent": getAntigravityUserAgent(clientProfile),
   };
   (async () => {
     for (let i = 0; i < 10; i++) {
@@ -164,8 +164,9 @@ export const antigravityOAuthHandler: ProviderOAuthHandler = {
       }
     } catch {}
 
-    const { projectId, tierId } = await loadCodeAssist(accessToken);
-    if (projectId) onboardUser(accessToken, tierId);
+    const clientProfile = ProviderRepository.getProviderById("antigravity")?.clientProfile;
+    const { projectId, tierId } = await loadCodeAssist(accessToken, clientProfile);
+    if (projectId) onboardUser(accessToken, tierId, clientProfile);
 
     ProviderRepository.ensureProviderExists("antigravity");
     const accountId = `acc_${crypto.randomUUID().slice(0, 8)}`;

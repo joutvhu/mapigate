@@ -97,18 +97,11 @@ export async function scanProviderModels(options: ScanModelsOptions): Promise<Sc
         format = dbProvider?.format || registryItem?.format;
       }
 
-      if (!customHeaders) {
-        customHeaders = {
-          ...(registryItem?.defaultHeaders || {}),
-          ...(dbProvider?.customHeaders || {}),
-        };
-      } else {
-        customHeaders = {
-          ...(registryItem?.defaultHeaders || {}),
-          ...(dbProvider?.customHeaders || {}),
-          ...customHeaders,
-        };
-      }
+      customHeaders = {
+        ...ProviderRepository.getDefaultHeaders(providerId, dbProvider?.clientProfile),
+        ...(dbProvider?.customHeaders || {}),
+        ...(customHeaders || {}),
+      };
 
       if (apiKey) {
         accountsToScan = [{

@@ -1,4 +1,4 @@
-import { BaseProvider } from "../../core/base/baseProvider.js";
+import { BaseProvider, mergeHeadersCaseInsensitive } from "../../core/base/baseProvider.js";
 import type {
   ProviderRequestContext,
   SingleModelHandler,
@@ -130,11 +130,12 @@ export class AntigravityProvider extends BaseProvider {
     }
 
     const timeoutMs = context.timeoutMs || 6000;
+    const clientProfile = ProviderRepository.getProviderById(this.id)?.clientProfile ?? null;
 
     // Project id SSOT: cloudaicompanionProject.id from loadCodeAssist only — never fabricate one.
     let projectId = typeof psd.projectId === "string" ? psd.projectId.trim() : "";
     if (!projectId) {
-      const assist = await loadCodeAssist(token).catch(() => null);
+      const assist = await loadCodeAssist(token, clientProfile).catch(() => null);
       projectId = assist?.projectId?.trim() || "";
       if (projectId && account?.id) {
         ProviderRepository.updateAccount(account.id, {
@@ -164,13 +165,11 @@ export class AntigravityProvider extends BaseProvider {
       },
     ];
 
-    const clientProfile = ProviderRepository.getProviderById(this.id)?.clientProfile ?? null;
-    const reqHeaders: Record<string, string> = {
+    const reqHeaders = mergeHeadersCaseInsensitive({
       "Content-Type": "application/json",
       "User-Agent": getAntigravityUserAgent(clientProfile),
       Accept: "application/json",
-      ...(context.customHeaders || {}),
-    };
+    }, context.customHeaders);
     delete reqHeaders["x-goog-api-key"];
     delete reqHeaders["X-GOOG-API-KEY"];
 

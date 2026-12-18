@@ -58,7 +58,12 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
   );
   const [supportedFormats, setSupportedFormats] = useState<Array<{ value: string; label: string }>>([]);
   const [clientProfile, setClientProfile] = useState<string | null>(null);
-  const [clientProfiles, setClientProfiles] = useState<Array<{ value: string; label: string }>>([]);
+  const [clientProfiles, setClientProfiles] = useState<Array<{ value: string; label: string; defaultHeaders?: Record<string, string> }>>([]);
+  const [providerDefaultHeaders, setProviderDefaultHeaders] = useState<Record<string, string>>(registryItem?.defaultHeaders || {});
+  const defaultHeaders = useMemo(() => ({
+    ...providerDefaultHeaders,
+    ...clientProfiles.find((profile) => profile.value === clientProfile)?.defaultHeaders,
+  }), [providerDefaultHeaders, clientProfiles, clientProfile]);
   const [baseUrlOverride, setBaseUrlOverride] = useState(registryItem?.baseUrl || provider.baseUrl || "");
   const [proxyUrl, setProxyUrl] = useState("");
   const [customHeaders, setCustomHeaders] = useState<{ key: string; value: string }[]>([]);
@@ -143,6 +148,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
       })
       .then((data) => {
         if (data.name) setProviderName(data.name);
+        setProviderDefaultHeaders(data.defaultHeaders || {});
         if (data.format) setProviderFormat(data.format);
         if (Array.isArray(data.supportedFormats) && data.supportedFormats.length > 0) {
           setSupportedFormats(
@@ -554,7 +560,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
       : provider.name;
 
     try {
-      await fetch("/api/providers", {
+      const response = await fetch("/api/providers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -575,6 +581,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
           models,
         }),
       });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       setProviderName(resolvedName);
       onProviderUpdated?.({
         ...provider,
@@ -586,7 +593,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
       invalidateAvailableModelsCache();
       setTimeout(() => setHeadersSavedMsg(null), 3000);
     } catch {
-      //
+      setHeadersSavedMsg("Failed to save configuration.");
     }
   };
 
@@ -1107,7 +1114,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
         )}
 
         {/* System Default Headers Display */}
-        {registryItem?.defaultHeaders && Object.keys(registryItem.defaultHeaders).length > 0 && (
+        {Object.keys(defaultHeaders).length > 0 && (
           <div className="p-3.5 rounded-xl bg-[#0A0D14] border border-[#1E293B] space-y-2">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
@@ -1123,7 +1130,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
               These headers automatically update with new Mapigate releases. If upstream changes before an official update, click Customize to edit and override it immediately.
             </p>
             <div className="space-y-1.5 pt-1">
-              {Object.entries(registryItem.defaultHeaders).map(([k, v]) => {
+              {Object.entries(defaultHeaders).map(([k, v]) => {
                 const customEntry = customHeaders.find((h) => h.key.trim().toLowerCase() === k.toLowerCase());
                 const isDisabled = customEntry !== undefined && customEntry.value === "";
                 const isOverridden = customEntry !== undefined && customEntry.value !== "";
@@ -1226,8 +1233,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
             <div className="space-y-2">
               {customHeaders.map((h, i) => {
                 const isDefaultKey = Boolean(
-                  registryItem?.defaultHeaders &&
-                  Object.keys(registryItem.defaultHeaders).some((k) => k.toLowerCase() === h.key.trim().toLowerCase())
+                  Object.keys(defaultHeaders).some((k) => k.toLowerCase() === h.key.trim().toLowerCase())
                 );
                 const isDisabledOverride = h.value === "";
                 return (
@@ -1340,7 +1346,7 @@ export const ProviderDetailPage: React.FC<ProviderDetailPageProps> = ({
                 Client Profile
               </label>
               <span className="text-[11px] text-slate-500">
-                Which real client you use
+                Applies after saving
               </span>
             </div>
             <Select

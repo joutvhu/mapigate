@@ -29,8 +29,8 @@ export const metadata: ProviderRegistryItem = {
   "validateUrl": "",
   "format": "antigravity",
   "clientProfiles": [
-    { "value": "desktop-hub", "label": "Antigravity Desktop (hub)" },
-    { "value": "antigravity-ide", "label": "Antigravity IDE" }
+    { "value": "desktop-hub", "label": "Antigravity Desktop (hub)", "defaultHeaders": { get "User-Agent"() { return getAntigravityUserAgent("desktop-hub"); } } },
+    { "value": "antigravity-ide", "label": "Antigravity IDE", "defaultHeaders": { get "User-Agent"() { return getAntigravityUserAgent("antigravity-ide"); } } }
   ],
   "defaultHeaders": {
     get "User-Agent"() {

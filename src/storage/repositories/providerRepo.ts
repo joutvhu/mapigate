@@ -86,6 +86,12 @@ export class ProviderRepository {
     return undefined;
   }
 
+  public static getDefaultHeaders(id: string, clientProfile?: string | null): Record<string, string> {
+    const reg = getRegistryProvider(id);
+    const profile = reg?.clientProfiles?.find((item) => item.value === clientProfile);
+    return { ...(reg?.defaultHeaders || {}), ...(profile?.defaultHeaders || {}) };
+  }
+
   public static getProviderWithDefaults(id: string): (ProviderConfig & {
     defaultHeaders: Record<string, string>;
     userCustomHeaders: Record<string, string>;
@@ -126,13 +132,9 @@ export class ProviderRepository {
     // Preserve user-configured format if set, fallback to registry or default format
     const format = base.format || reg?.format || "openai";
 
-    // Dynamic Header Resolution:
-    // reg.defaultHeaders provides the authoritative, up-to-date baseline from metadata.ts (automatically applied on new releases)
-    // userCustomHeaders provides user-defined customizations/overrides/disables
+    const defaultHeaders = this.getDefaultHeaders(base.id, base.clientProfile);
     const userCustomHeaders = base.customHeaders || {};
-    const effectiveHeaders: Record<string, string> = {
-      ...(reg?.defaultHeaders || {}),
-    };
+    const effectiveHeaders: Record<string, string> = { ...defaultHeaders };
 
     // Apply user customizations:
     // - If value is empty string (""), the header is explicitly deleted/omitted from outgoing requests
@@ -170,7 +172,7 @@ export class ProviderRepository {
       customHeaders: effectiveHeaders,
       userCustomHeaders,
       models,
-      defaultHeaders: reg?.defaultHeaders || {},
+      defaultHeaders,
       catalogModels: reg?.models || [],
       thinkingOptions: reg?.thinkingOptions ? [...reg.thinkingOptions] : [],
       regions: reg?.regions,

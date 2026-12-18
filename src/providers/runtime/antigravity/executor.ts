@@ -222,7 +222,7 @@ export async function executeAntigravity(
   let projectId = creds.projectId;
   if (!projectId) {
     try {
-      const assist = await loadCodeAssist(creds.accessToken);
+      const assist = await loadCodeAssist(creds.accessToken, context.provider?.clientProfile);
       if (assist?.projectId) {
         projectId = assist.projectId;
         creds.projectId = projectId;
@@ -557,6 +557,15 @@ export async function executeAntigravity(
     "User-Agent": getAntigravityUserAgent(context.provider?.clientProfile),
     Accept: isStreaming ? "text/event-stream" : "application/json",
   };
+  const configuredUa = context.provider?.customHeaders && Object.entries(context.provider.customHeaders)
+    .find(([key]) => key.toLowerCase() === "user-agent");
+  if (configuredUa) {
+    if (configuredUa[1]) headers["User-Agent"] = configuredUa[1];
+    else delete headers["User-Agent"];
+  } else if (context.provider?.customHeaders && "userCustomHeaders" in context.provider &&
+      Object.keys(context.provider.userCustomHeaders as Record<string, string>).some((key) => key.toLowerCase() === "user-agent")) {
+    delete headers["User-Agent"];
+  }
 
   let globalProxyUrl = "";
   try {
