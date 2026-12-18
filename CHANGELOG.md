@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.6.25] - 2026-12-18
+### Features
+#### Antigravity Client Build & Profile Selection
+- **Runtime-Agnostic Client Build Identity**: Added `clientBuild.ts` (`src/providers/runtime/antigravity/clientBuild.ts`) to derive the Antigravity client build identity from real request headers instead of fabricated protocol fallbacks, reworking `executor.ts`, `provider.ts`, `schema.ts`, `metadata.ts`, and `weekly.ts` accordingly, and stripped `mapigateOriginalRequest` from outbound payloads in `singleModelExecutor.ts`.
+- **Per-Provider Client-Profile Selector**: Added a `clientProfile` selector (`desktop-hub` default / `antigravity-ide`) persisted through `providerRepo.ts` and `database.ts`, surfaced in `ProviderDetailPage.tsx`, and propagated through headers, account loading, routes, and `modelScanner.ts`.
+- **Simplified Model Configuration**: Trimmed the Antigravity MITM model config (`src/mitm/handlers/antigravity/config.ts`) and refreshed the default model roster.
+- **Account Restriction Detection**: Detected TOS/validation violations in `executor.ts` to prevent credential refresh when an account is restricted.
+#### Antigravity Envelope Preservation & Session Stickiness
+- **Original Cloud Code PA Envelope Capture**: Added `originalCapture.ts` and `originalEnvelope.ts` plus shared `originalRequest.ts` types to preserve the original Cloud Code PA envelope via `mapigateOriginalRequest`.
+- **Session Stickiness on Envelope sessionId**: Keyed MITM session stickiness on the original envelope `sessionId` in `interceptor.ts` and `executorHelpers.ts`.
+#### Scoped Provider Routing & Quota Resilience
+- **Scoped Provider Routing**: Reworked the router (`loadBalancer.ts`, `smartQuotaSelector.ts`, `sequentialSelector.ts`, `earliestResetComparator.ts`, `capacityAdapter.ts`) for scoped provider routing, extending `quotaService.ts`, `executorHelpers.ts`, `singleModelExecutor.ts`, `countTokens.ts`, and combo `state.ts`.
+- **Rate Limit Body Parsing & Refresh Scheduling**: Extended `rateLimitParser.ts` and `smartQuotaSelector.ts` to parse rate-limit response bodies and schedule quota refreshes, with weekly-quota detection triggering an Antigravity Tier 2 sleep state.
+- **Unified Gemini Argon Bucket**: Consolidated Gemini Argon quota into a single unified Gemini bucket across `quota.ts`, `quotaRouting.ts`, and `quotaOrder.ts`.
+- **Load Balancer & Proxy Execution Helpers**: Added load-balancer and Antigravity provider runtime execution helpers (`executor.ts`, `executorHelpers.ts`, `singleModelExecutor.ts`).
+#### Kiro Usage Accounting & Diagnostics
+- **Credit-Based `/v1/responses` Usage**: Derived Kiro `/v1/responses` usage from real credits and context percentage (`usage.ts`, `createResponse.ts`, `createResponseStream.ts`), priced Kiro Auto from credits and cache in `pricing.ts`, and added payload trace + `IN 0` streaming diagnostics.
+- **IDE & KAS Version Bump**: Bumped Kiro IDE/KAS versions and standardized `User-Agent` headers in `constants.ts`.
+#### Gemini Thought Signatures
+- **Extended Reasoning Signatures**: Added `thoughtSignature.ts` (`src/providers/runtime/gemini/thoughtSignature.ts`) to capture and reattach Gemini thought signatures for extended reasoning.
+#### Provider Promotions & Quota Systems
+- **QwenCloud Official Runtime Provider**: Promoted QwenCloud to an official runtime provider (`src/providers/runtime/qwencloud/`) with endpoints, metadata, models, and a full quota system (`quota.ts`, `quotaFetchers.ts`, `quotaParsers.ts`, `individualQuotaParser.ts`), registered via `quotaOrder.ts` and surfaced in `AddAccountModal.tsx` / `EditAccountModal.tsx`, with resilience failover (`src/core/resilience/`).
+- **Xiaomi Token Plan to Runtime**: Moved `xiaomi-tokenplan` from catalog to runtime with official quota fetching (`quota.ts`, `tokenPlanParser.ts`, `tokenPlanPlatform.ts`) and live token-plan quota sync, retiring the optional platform cookie in favor of simplified fetching.
+### Fixes
+- **Mistral Quota Plan Display**: Simplified the Mistral quota plan name display (`src/providers/catalog/mistral/quota.ts`).
+
 ## [0.6.19] - 2026-12-14
 
 ### Features
